@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   Eraser,
   MapPin,
-  Moon,
   Plus,
+  Share2,
+  Trash2,
+  Undo2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -15,38 +16,39 @@ import {
   getActiveCitiesFromCells,
   getCellToneClass,
   getCrewScheduleAlerts,
-  getEmployeeStaySummary,
   getUnassignedMonFriSummary,
-  isWorkingScheduleValue,
   lookupSiteDetail,
   makeCellKey,
   parseCellPersonCount,
-  shouldAutoStayLocation,
 } from '../utils/scheduleUtils';
+import { resetBrowserZoom } from '../utils/viewportZoom';
 
 interface DispatchStudioViewProps {
   schedule: WeekSchedule;
   days: DayColumn[];
   activeLocations: string[];
   directories: SavedDirectories;
+  isWeekComplete: boolean;
+  canUndo: boolean;
+  onUndo: () => void;
+  showClearConfirm: boolean;
+  onToggleClearConfirm: () => void;
+  onCloseClearConfirm: () => void;
+  onClearWeekends: () => void;
+  onClearWeek: () => void;
+  onSharePdf: () => void;
+  onOpenCheckModal: () => void;
   onBatchAssign: (params: {
     employeeIds: string[];
     dayKeys: string[];
     location: string;
-    stayOvernight: boolean;
     mode: 'overwrite' | 'fill-blank';
   }) => void;
   onBatchClear: (params: { employeeIds: string[]; dayKeys: string[] }) => void;
   onToggleWorkerSiteDay: (
     employeeId: string,
     dayKey: string,
-    siteValueWithHelpers: string,
-    stayOvernight: boolean
-  ) => void;
-  onToggleWorkerSiteStay: (
-    employeeId: string,
-    dayKeys: string[],
-    nextStay: boolean
+    siteValueWithHelpers: string
   ) => void;
   onSetWorkerSiteHelpers: (
     employeeId: string,
@@ -100,15 +102,6 @@ function getHelperCount(val: string): number {
   return m ? Number(m[1]) || 0 : 0;
 }
 
-function formatWithHelpers(baseSite: string, helpers: number): string {
-  const cleanBase = stripHelperSuffix(baseSite);
-  if (!cleanBase) return '';
-  if (NON_WORK_KEYS.has(cleanBase.toUpperCase()) || helpers <= 0) {
-    return cleanBase;
-  }
-  return `${cleanBase} +${helpers}`;
-}
-
 function formatMicroLabel(rawVal: string): { label: string; helpers: number } {
   const clean = stripHelperSuffix(rawVal);
   const helpers = getHelperCount(rawVal);
@@ -128,10 +121,19 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   days,
   activeLocations,
   directories,
+  isWeekComplete,
+  canUndo,
+  onUndo,
+  showClearConfirm,
+  onToggleClearConfirm,
+  onCloseClearConfirm,
+  onClearWeekends,
+  onClearWeek,
+  onSharePdf,
+  onOpenCheckModal,
   onBatchAssign,
   onBatchClear,
   onToggleWorkerSiteDay,
-  onToggleWorkerSiteStay,
   onSetWorkerSiteHelpers,
   onClearWorkerFromSite,
   onAddEmployee,
@@ -141,11 +143,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
 }) => {
   const [armedCity, setArmedCity] = useState<string>(() => activeLocations[0] || 'Leeds');
   const [paintSpan, setPaintSpan] = useState<PaintSpan>('1d');
-  const [helpers, setHelpers] = useState<number>(0);
-  const [stayOn, setStayOn] = useState<boolean>(() =>
-    directories.autoStayRemoteCities !== false &&
-    shouldAutoStayLocation(activeLocations[0] || 'Leeds')
-  );
 
   const [showCustomCityModal, setShowCustomCityModal] = useState(false);
   const [customCityDraft, setCustomCityDraft] = useState('');
@@ -210,25 +207,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     return list;
   }, [activeCities, activeLocations, armedCity]);
 
-  const allAutocompleteLocations = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const item of [
-      ...thumbTiles,
-      ...directories.cities,
-      ...directories.sites,
-      ...directories.jobs,
-    ]) {
-      const clean = item.trim();
-      if (!clean) continue;
-      const low = clean.toLowerCase();
-      if (seen.has(low)) continue;
-      seen.add(low);
-      out.push(clean);
-    }
-    return out;
-  }, [directories.cities, directories.jobs, directories.sites, thumbTiles]);
-
   // Grouped Site Breakdown for "Sites" sub-view & Desktop right pane
   const siteGroups = useMemo(() => {
     const map = new Map<
@@ -246,7 +224,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             dayKeys: string[];
             shortDays: string[];
             maxHelpers: number;
-            stayCount: number;
           }
         >;
       }
@@ -261,7 +238,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         const low = base.toLowerCase();
         const isNonWork = NON_WORK_KEYS.has(base.toUpperCase());
         const head = parseCellPersonCount(val);
-        const isStay = Boolean(schedule.cellStays?.[k]) && isWorkingScheduleValue(val);
 
         let g = map.get(low);
         if (!g) {
@@ -278,7 +254,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             dayKeys: [],
             shortDays: [],
             maxHelpers: 0,
-            stayCount: 0,
           };
           g.workers.set(emp.id, w);
         }
@@ -286,7 +261,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         w.shortDays.push(day.shortDay);
         const h = getHelperCount(val);
         if (h > w.maxHelpers) w.maxHelpers = h;
-        if (isStay) w.stayCount += 1;
       }
     }
 
@@ -299,11 +273,10 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         if (a.isNonWork !== b.isNonWork) return a.isNonWork ? 1 : -1;
         return b.personDays - a.personDays || a.title.localeCompare(b.title);
       });
-  }, [days, schedule.cellStays, schedule.cells, schedule.employees]);
+  }, [days, schedule.cells, schedule.employees]);
 
   const isEraser = armedCity === ERASER_VALUE;
-  const isNonWorkArmed = !isEraser && NON_WORK_KEYS.has(armedCity.toUpperCase());
-  const armedValue = isEraser ? ERASER_VALUE : formatWithHelpers(armedCity, helpers);
+  const armedValue = isEraser ? ERASER_VALUE : armedCity;
 
   const selectTile = (tile: string) => {
     setPendingConflict(null);
@@ -313,12 +286,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     }
     const clean = stripHelperSuffix(tile);
     setArmedCity(clean);
-    if (NON_WORK_KEYS.has(clean.toUpperCase())) {
-      setHelpers(0);
-      setStayOn(false);
-    } else if (directories.autoStayRemoteCities !== false) {
-      setStayOn(shouldAutoStayLocation(clean));
-    }
   };
 
   const applyPairsToSchedule = useCallback(
@@ -351,8 +318,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         onToggleWorkerSiteDay(
           employeeId,
           dayKey,
-          armedValue,
-          !isNonWorkArmed && stayOn
+          armedValue
         );
         if (existing && stripHelperSuffix(existing).toLowerCase() !== armedCity.toLowerCase()) {
           setNotice(`${emp?.name || ''} ${day?.shortDay || ''}: ${existing} → ${armedValue}`);
@@ -390,7 +356,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         employeeIds: uniqueEmpIds,
         dayKeys: uniqueDayKeys,
         location: armedValue,
-        stayOvernight: !isNonWorkArmed && stayOn,
         mode: 'overwrite',
       });
     },
@@ -399,13 +364,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
       armedValue,
       days,
       isEraser,
-      isNonWorkArmed,
       onBatchAssign,
       onBatchClear,
       onToggleWorkerSiteDay,
       schedule.cells,
       schedule.employees,
-      stayOn,
     ]
   );
 
@@ -564,7 +527,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
           employeeIds: Array.from(byEmp.keys()),
           dayKeys: Array.from(allDaysSet),
           location: armedValue,
-          stayOvernight: !isNonWorkArmed && stayOn,
           mode: 'overwrite',
         });
       } else {
@@ -573,7 +535,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             employeeIds: [empId],
             dayKeys: dKeys,
             location: armedValue,
-            stayOvernight: !isNonWorkArmed && stayOn,
             mode: 'overwrite',
           });
         }
@@ -585,14 +546,12 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
       armedValue,
       days,
       isEraser,
-      isNonWorkArmed,
       onBatchAssign,
       onBatchClear,
       onClearWorkerFromSite,
       paintSpan,
       schedule.cells,
       schedule.employees,
-      stayOn,
     ]
   );
 
@@ -716,7 +675,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         employeeIds: Array.from(byEmp.keys()),
         dayKeys: Array.from(allDaysSet),
         location: armedValue,
-        stayOvernight: !isNonWorkArmed && stayOn,
         mode,
       });
     } else {
@@ -725,12 +683,16 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
           employeeIds: [empId],
           dayKeys: dKeys,
           location: armedValue,
-          stayOvernight: !isNonWorkArmed && stayOn,
           mode,
         });
       }
     }
     setPendingConflict(null);
+  };
+
+  const closeCustomCityModal = () => {
+    setShowCustomCityModal(false);
+    resetBrowserZoom(false);
   };
 
   const handleSubmitCustomCity = (e: React.FormEvent) => {
@@ -741,7 +703,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     selectTile(clean);
     setCustomCityDraft('');
     setShowCustomCityModal(false);
-    setNotice(`Armed "${clean}" — tap or swipe days`);
+    resetBrowserZoom(false);
+    setNotice(`Saved "${clean}"`);
+  };
+
+  const closeAddCrewModal = () => {
+    setShowAddCrewModal(false);
+    resetBrowserZoom(false);
   };
 
   const handleSubmitAddCrew = (e: React.FormEvent) => {
@@ -751,6 +719,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     onAddEmployee(clean);
     setNewCrewDraft('');
     setShowAddCrewModal(false);
+    resetBrowserZoom(false);
   };
 
   const renderSitePanel = () => (
@@ -803,7 +772,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
 
                 <div className="flex flex-wrap gap-1">
                   {site.workersList.map((w) => {
-                    const allStay = w.dayKeys.length > 0 && w.stayCount === w.dayKeys.length;
                     return (
                       <div
                         key={w.employeeId}
@@ -817,41 +785,25 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                             : w.shortDays.map((s) => s.slice(0, 2)).join(',')}
                         </span>
                         {!site.isNonWork && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSetWorkerSiteHelpers(
-                                  w.employeeId,
-                                  w.dayKeys,
-                                  site.title,
-                                  w.maxHelpers >= 2 ? 0 : w.maxHelpers + 1
-                                )
-                              }
-                              title="Cycle +0/+1/+2 helpers"
-                              className={`px-1 rounded font-mono-num font-bold ${
-                                w.maxHelpers > 0
-                                  ? 'bg-sky-100 text-[#0369A1]'
-                                  : 'text-[#64748B] hover:text-[#1E252B]'
-                              }`}
-                            >
-                              +{w.maxHelpers}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onToggleWorkerSiteStay(w.employeeId, w.dayKeys, !allStay)
-                              }
-                              title="Toggle STAY overnight"
-                              className={`px-1 rounded inline-flex items-center ${
-                                allStay
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'text-[#94A3B8] hover:text-indigo-700'
-                              }`}
-                            >
-                              <Moon className="w-2.5 h-2.5" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSetWorkerSiteHelpers(
+                                w.employeeId,
+                                w.dayKeys,
+                                site.title,
+                                w.maxHelpers >= 2 ? 0 : w.maxHelpers + 1
+                              )
+                            }
+                            title="Cycle +0/+1/+2 helpers"
+                            className={`px-1 rounded font-mono-num font-bold ${
+                              w.maxHelpers > 0
+                                ? 'bg-sky-100 text-[#0369A1]'
+                                : 'text-[#64748B] hover:text-[#1E252B]'
+                            }`}
+                          >
+                            +{w.maxHelpers}
+                          </button>
                         )}
                         <button
                           type="button"
@@ -940,7 +892,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             className="flex-1 min-h-0 grid divide-y divide-[#EEF1F5] overflow-y-auto no-scrollbar"
           >
             {schedule.employees.map((emp, rowIndex) => {
-              const stayInfo = getEmployeeStaySummary(emp.id, schedule, days);
               const hasAlert = alertSet.has(emp.id);
 
               return (
@@ -974,17 +925,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                         </span>
                       )}
                     </div>
-                    {(stayInfo.stayNights > 0 || hasAlert) && (
+                    {hasAlert && (
                       <div className="flex items-center gap-1.5 text-[9px] font-mono-num leading-none mt-0.5">
-                        {stayInfo.stayNights > 0 && (
-                          <span className="text-indigo-700 font-bold inline-flex items-center gap-0.5">
-                            <Moon className="w-2.5 h-2.5" />
-                            {stayInfo.stayNights}n
-                          </span>
-                        )}
-                        {hasAlert && (
-                          <span className="text-amber-800 font-extrabold">7d!</span>
-                        )}
+                        <span className="text-amber-800 font-extrabold">7d!</span>
                       </div>
                     )}
                   </button>
@@ -995,7 +938,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                       const k = makeCellKey(emp.id, day.key);
                       const rawVal = (schedule.cells[k] || '').trim();
                       const isWeekend = day.shortDay === 'SAT' || day.shortDay === 'SUN';
-                      const isStay = Boolean(schedule.cellStays?.[k]) && isWorkingScheduleValue(rawVal);
                       const isStroke = strokeKeySet.has(`${rowIndex}:${colIndex}`);
                       const { label, helpers: cellHelpers } = formatMicroLabel(rawVal);
                       const tone = rawVal ? getCellToneClass(rawVal) : '';
@@ -1006,7 +948,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                           data-studio-row={rowIndex}
                           data-studio-col={colIndex}
                           onPointerDown={(e) => handleGridPointerDown(rowIndex, colIndex, e)}
-                          title={`${emp.name} ${day.shortDay}: ${rawVal || 'Open'}${isStay ? ' (STAY)' : ''}`}
+                          title={`${emp.name} ${day.shortDay}: ${rawVal || 'Open'}`}
                           className={`relative rounded-md border flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden ${
                             isStroke
                               ? 'ring-2 ring-[#00AEEF] border-[#00AEEF] bg-sky-100/80'
@@ -1022,10 +964,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                               <span className="text-[9.5px] sm:text-[11px] font-extrabold leading-none tracking-tight truncate max-w-full px-0.5">
                                 {label}
                               </span>
-                              {(cellHelpers > 0 || isStay) && (
+                              {cellHelpers > 0 && (
                                 <span className="flex items-center gap-0.5 text-[8px] font-mono-num font-bold leading-none mt-0.5 opacity-90">
-                                  {cellHelpers > 0 && <span>+{cellHelpers}</span>}
-                                  {isStay && <Moon className="w-2.5 h-2.5 text-indigo-700" />}
+                                  <span>+{cellHelpers}</span>
                                 </span>
                               )}
                             </>
@@ -1048,8 +989,32 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         <aside className="hidden lg:block h-full min-h-0">{renderSitePanel()}</aside>
       </div>
 
-      {/* Inline Feedback OR Overwrite Confirmation Bar (1 line, never scrolls) */}
-      {pendingConflict ? (
+      {/* Inline Clear Confirmation (compact 3 choices right-aligned above Clear) OR Conflict OR Feedback Bar */}
+      {showClearConfirm ? (
+        <div className="shrink-0 flex items-center justify-end gap-1 text-[10.5px] sm:text-[11px]">
+          <button
+            type="button"
+            onClick={onClearWeek}
+            className="h-7 px-2 sm:px-3 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold whitespace-nowrap"
+          >
+            Clear Week
+          </button>
+          <button
+            type="button"
+            onClick={onClearWeekends}
+            className="h-7 px-2 sm:px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold whitespace-nowrap"
+          >
+            Sat–Sun
+          </button>
+          <button
+            type="button"
+            onClick={onCloseClearConfirm}
+            className="h-7 px-2 sm:px-3 rounded-lg bg-white hover:bg-slate-50 border border-[#DCE2E8] text-[#475569] font-bold whitespace-nowrap"
+          >
+            Close
+          </button>
+        </div>
+      ) : pendingConflict ? (
         <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-amber-950 flex items-center gap-1.5 truncate">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
@@ -1090,11 +1055,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         </div>
       ) : null}
 
-      {/* Bottom Thumb Zone: Modifier Strip + Horizontally Swipeable City Palette */}
+      {/* Bottom Thumb Zone: Modifier Strip (Span + Undo, Clear, Share/Check) + City Palette */}
       <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2 space-y-1.5">
         {/* Compact Smart Modifier Strip */}
-        <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
-          {/* Span Mode: 1d / M-F / S-S */}
+        <div className="flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
+          {/* Left: Span Mode */}
           <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] shrink-0">
             {(
               [
@@ -1109,7 +1074,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                   key={sp.id}
                   type="button"
                   onClick={() => setPaintSpan(sp.id)}
-                  className={`h-7 px-2 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors ${
+                  className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-colors ${
                     active
                       ? sp.id === 'sat-sun'
                         ? 'bg-[#2C4B3E] text-white'
@@ -1125,37 +1090,60 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             })}
           </div>
 
+          {/* Right: Undo (before Clear) + Soft Rose Clear + Green Share / Soft Amber Check */}
           <div className="flex items-center gap-1 shrink-0">
-            {!isEraser && !isNonWorkArmed && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setHelpers((h) => (h >= 2 ? 0 : h + 1))}
-                  title="Extra crew helpers (+0 / +1 / +2)"
-                  className={`h-7 px-2 rounded-lg border text-[11px] font-bold font-mono-num whitespace-nowrap shrink-0 transition-colors ${
-                    helpers > 0
-                      ? 'bg-sky-50 border-[#00AEEF] text-[#0369A1]'
-                      : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#475569]'
-                  }`}
-                >
-                  +{helpers}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStayOn((s) => !s)}
-                  title="Toggle overnight STAY"
-                  className={`h-7 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                    stayOn
-                      ? 'bg-indigo-600 border-indigo-600 text-white'
-                      : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#475569]'
-                  }`}
-                >
-                  <Moon className="w-3 h-3" />
-                  <span>STAY</span>
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={onUndo}
+              aria-label="Undo last change"
+              title={canUndo ? 'Undo last change' : 'Nothing to undo'}
+              className={`h-7 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                canUndo
+                  ? 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
+                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#CBD5E1] cursor-not-allowed'
+              }`}
+            >
+              <Undo2 className="w-3 h-3 shrink-0" />
+              <span>Undo</span>
+            </button>
 
+            <button
+              type="button"
+              onClick={onToggleClearConfirm}
+              aria-expanded={showClearConfirm}
+              title="Clear week or Sat–Sun shifts"
+              className={`h-7 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                showClearConfirm
+                  ? 'bg-rose-100 border-rose-300 text-rose-800'
+                  : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+              }`}
+            >
+              <Trash2 className="w-3 h-3 shrink-0" />
+              <span>Clear</span>
+            </button>
+
+            {isWeekComplete ? (
+              <button
+                type="button"
+                onClick={onSharePdf}
+                title="All Mon–Fri slots filled — Share or download A4 PDF"
+                className="h-7 px-2.5 sm:px-3.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Share2 className="w-3 h-3 shrink-0" />
+                <span>Share</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenCheckModal}
+                title="Check missing Mon–Fri slots or share PDF anyway"
+                className="h-7 px-2 sm:px-3 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <span>Check</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1203,101 +1191,81 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             }`}
           >
             <Eraser className="w-3.5 h-3.5" />
-            <span>Clear</span>
+            <span>Erase</span>
           </button>
         </div>
       </section>
 
-      {/* Compact Top Overlay for Custom UK City (keeps virtual keyboard away from grid) */}
+      {/* Simple 1-Line Card for Adding a City (16px font prevents mobile auto-zoom) */}
       {showCustomCityModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/35 flex items-start justify-center pt-14 px-3"
-          onClick={() => setShowCustomCityModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/25 flex items-start justify-center pt-14 px-3"
+          onClick={closeCustomCityModal}
         >
           <form
             onSubmit={handleSubmitCustomCity}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] bg-white rounded-xl border border-[#DCE2E8] shadow-xl p-3 space-y-2.5"
+            className="w-full max-w-[360px] bg-white rounded-xl border border-[#DCE2E8] shadow-xl p-2 flex items-center gap-1.5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold text-[#1E252B]">
-                Add Any UK City or Site
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowCustomCityModal(false)}
-                className="p-1 text-[#64748B]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                list="cockpit-uk-cities"
-                value={customCityDraft}
-                onChange={(e) => setCustomCityDraft(e.target.value)}
-                placeholder="e.g. Harrogate, Whitby, York"
-                autoFocus
-                className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-sm font-semibold text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
-              />
-              <datalist id="cockpit-uk-cities">
-                {allAutocompleteLocations.map((loc) => (
-                  <option key={loc} value={loc} />
-                ))}
-              </datalist>
-              <button
-                type="submit"
-                className="h-10 px-3.5 rounded-lg bg-[#00AEEF] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <Check className="w-4 h-4" />
-                <span>Arm</span>
-              </button>
-            </div>
+            <input
+              type="text"
+              value={customCityDraft}
+              onChange={(e) => setCustomCityDraft(e.target.value)}
+              placeholder="City name..."
+              autoFocus
+              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-semibold text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={closeCustomCityModal}
+              aria-label="Close"
+              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </form>
         </div>
       )}
 
-      {/* Compact Top Overlay for Adding Extra Crew */}
+      {/* Simple 1-Line Card for Adding Extra Crew (16px font prevents mobile auto-zoom) */}
       {showAddCrewModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/35 flex items-start justify-center pt-14 px-3"
-          onClick={() => setShowAddCrewModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/25 flex items-start justify-center pt-14 px-3"
+          onClick={closeAddCrewModal}
         >
           <form
             onSubmit={handleSubmitAddCrew}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[400px] bg-white rounded-xl border border-[#DCE2E8] shadow-xl p-3 space-y-2.5"
+            className="w-full max-w-[360px] bg-white rounded-xl border border-[#DCE2E8] shadow-xl p-2 flex items-center gap-1.5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold text-[#1E252B]">
-                Add Extra Crew Member
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowAddCrewModal(false)}
-                className="p-1 text-[#64748B]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newCrewDraft}
-                onChange={(e) => setNewCrewDraft(e.target.value)}
-                placeholder="CREW NAME"
-                autoFocus
-                className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-sm font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="h-10 px-3.5 rounded-lg bg-[#00AEEF] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add</span>
-              </button>
-            </div>
+            <input
+              type="text"
+              value={newCrewDraft}
+              onChange={(e) => setNewCrewDraft(e.target.value)}
+              placeholder="Crew name..."
+              autoFocus
+              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={closeAddCrewModal}
+              aria-label="Close"
+              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </form>
         </div>
       )}

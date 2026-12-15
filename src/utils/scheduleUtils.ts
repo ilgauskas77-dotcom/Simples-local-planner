@@ -141,7 +141,6 @@ export function migrateLegacyDemoSchedule<
     employees: Array<{ id: string; name: string; isExtra?: boolean }>;
     cells: Record<string, string>;
     cellAuthors?: Record<string, string>;
-    cellStays?: Record<string, boolean>;
     cellUpdatedAt?: Record<string, string>;
     lastSharedCells?: Record<string, string>;
   }
@@ -152,7 +151,6 @@ export function migrateLegacyDemoSchedule<
       employees: DEFAULT_EMPLOYEES.map((e) => ({ ...e })),
       cells: remapPreviousTenDict(sched.cells),
       cellAuthors: remapPreviousTenDict(sched.cellAuthors),
-      cellStays: remapPreviousTenDict(sched.cellStays),
       cellUpdatedAt: remapPreviousTenDict(sched.cellUpdatedAt),
       ...(sched.lastSharedCells
         ? { lastSharedCells: remapPreviousTenDict(sched.lastSharedCells) }
@@ -167,7 +165,6 @@ export function migrateLegacyDemoSchedule<
     employees: DEFAULT_EMPLOYEES.map((e) => ({ ...e })),
     cells: remapCellDictionary(sched.cells),
     cellAuthors: remapCellDictionary(sched.cellAuthors),
-    cellStays: remapCellDictionary(sched.cellStays),
     cellUpdatedAt: remapCellDictionary(sched.cellUpdatedAt),
     ...(sched.lastSharedCells
       ? { lastSharedCells: remapCellDictionary(sched.lastSharedCells) }
@@ -229,7 +226,6 @@ export function createEmptyWeekSchedule(
     employees: DEFAULT_EMPLOYEES.map((e) => ({ ...e })),
     cells: {},
     cellAuthors: {},
-    cellStays: {},
     cellUpdatedAt: {},
   };
 }
@@ -646,54 +642,6 @@ export function getUnassignedMonFriSummary(
   };
 }
 
-export const REMOTE_AUTO_STAY_CITIES = new Set([
-  'london',
-  'aberdeen',
-  'edinburgh',
-  'glasgow',
-  'dundee',
-  'inverness',
-  'newcastle',
-  'sunderland',
-  'carlisle',
-  'middlesbrough',
-  'durham',
-  'plymouth',
-  'exeter',
-  'cornwall',
-  'truro',
-  'brighton',
-  'portsmouth',
-  'southampton',
-  'bournemouth',
-  'dover',
-  'norwich',
-  'ipswich',
-  'cambridge',
-  'cardiff',
-  'swansea',
-  'newport',
-  'bristol',
-  'bath',
-  'belfast',
-  'dublin',
-]);
-
-export function shouldAutoStayLocation(locationRaw: string): boolean {
-  const base = locationRaw
-    .replace(/\s*\+\d+.*$/, '')
-    .trim()
-    .toLowerCase();
-  if (!base) return false;
-  if (REMOTE_AUTO_STAY_CITIES.has(base)) return true;
-  for (const city of REMOTE_AUTO_STAY_CITIES) {
-    if (base.startsWith(`${city} `) || base.includes(` ${city}`)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export const DEFAULT_DEMO_CREW_GROUPS = [
   { id: 'grp_team_north', name: 'Team North', employeeIds: ['arthur', 'lucas', 'peter'] },
   { id: 'grp_london_pair', name: 'London Pair', employeeIds: ['martin', 'thomas'] },
@@ -740,7 +688,7 @@ export function createDemoSampleSchedule(
 
   const assignRow = (
     empId: string,
-    entries: Array<{ days: string[]; val: string; stay?: boolean }>
+    entries: Array<{ days: string[]; val: string }>
   ) => {
     for (const entry of entries) {
       for (const sd of entry.days) {
@@ -750,9 +698,6 @@ export function createDemoSampleSchedule(
         base.cells[k] = entry.val;
         base.cellAuthors![k] = preparedBy;
         base.cellUpdatedAt![k] = nowIso;
-        if (entry.stay) {
-          base.cellStays![k] = true;
-        }
       }
     }
   };
@@ -770,7 +715,7 @@ export function createDemoSampleSchedule(
     { days: ['SAT', 'SUN'], val: 'OFF' },
   ]);
   assignRow('thomas', [
-    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London +2', stay: true },
+    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London +2' },
     { days: ['FRI'], val: 'Travelling' },
   ]);
   assignRow('martin', [
@@ -780,7 +725,7 @@ export function createDemoSampleSchedule(
     { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Birmingham' },
   ]);
   assignRow('david', [
-    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London', stay: true },
+    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London' },
     { days: ['FRI'], val: 'OFF' },
   ]);
   assignRow('oliver', [
@@ -804,8 +749,6 @@ export interface CrewScheduleAlert {
   employeeId: string;
   employeeName: string;
   streakDays: number;
-  stayWorkDays: number;
-  stayNights: number;
   reasons: string[];
 }
 
@@ -815,46 +758,6 @@ export function isWorkingScheduleValue(raw: string): boolean {
   return !NON_WORKING_CELL_REGEX.test(clean);
 }
 
-/**
- * Overnight STAY calculation:
- * - 7 working STAY days (whole week, no drive home) => 7 nights
- * - 2 to 6 working STAY days (e.g. 5 days Mon–Fri, 6 days Mon–Sat) => days - 1 nights (drives home on final day)
- * - 1 working STAY day => 1 night
- */
-export function computeCrewStayNights(stayWorkDays: number): number {
-  if (stayWorkDays <= 0) return 0;
-  if (stayWorkDays >= 7) return 7;
-  if (stayWorkDays === 1) return 1;
-  return stayWorkDays - 1;
-}
-
-export function getEmployeeStaySummary(
-  empId: string,
-  schedule: WeekSchedule,
-  days: DayColumn[]
-): { workingDays: number; stayWorkDays: number; stayNights: number; streakDays: number } {
-  let workingDays = 0;
-  let stayWorkDays = 0;
-  let hasOffOrBlank = false;
-
-  for (const day of days) {
-    const k = makeCellKey(empId, day.key);
-    const val = (schedule.cells[k] || '').trim();
-    if (isWorkingScheduleValue(val)) {
-      workingDays += 1;
-      if (schedule.cellStays?.[k]) {
-        stayWorkDays += 1;
-      }
-    } else {
-      hasOffOrBlank = true;
-    }
-  }
-
-  const streakDays = !hasOffOrBlank && days.length >= 7 ? workingDays : 0;
-  const stayNights = computeCrewStayNights(stayWorkDays);
-  return { workingDays, stayWorkDays, stayNights, streakDays };
-}
-
 export function getCrewScheduleAlerts(
   schedule: WeekSchedule,
   days: DayColumn[]
@@ -862,7 +765,20 @@ export function getCrewScheduleAlerts(
   const alerts: CrewScheduleAlert[] = [];
 
   for (const emp of schedule.employees) {
-    const { stayWorkDays, stayNights, streakDays } = getEmployeeStaySummary(emp.id, schedule, days);
+    let workingDays = 0;
+    let hasOffOrBlank = false;
+
+    for (const day of days) {
+      const k = makeCellKey(emp.id, day.key);
+      const val = (schedule.cells[k] || '').trim();
+      if (isWorkingScheduleValue(val)) {
+        workingDays += 1;
+      } else {
+        hasOffOrBlank = true;
+      }
+    }
+
+    const streakDays = !hasOffOrBlank && days.length >= 7 ? workingDays : 0;
     const reasons: string[] = [];
     if (streakDays >= 7) {
       reasons.push('7 consecutive workdays (no OFF)');
@@ -873,8 +789,6 @@ export function getCrewScheduleAlerts(
         employeeId: emp.id,
         employeeName: emp.name,
         streakDays,
-        stayWorkDays,
-        stayNights,
         reasons,
       });
     }
@@ -948,10 +862,6 @@ export const DEFAULT_WEEK_TEMPLATES: WeekTemplate[] = [
       PETER: { MON: 'Leeds +1', TUE: 'Leeds +1', WED: 'Leeds +1', THU: 'Leeds +1', FRI: 'Leeds +1', SAT: 'OFF', SUN: 'OFF' },
       SIMON: { MON: 'Nottingham', TUE: 'Nottingham', WED: 'Nottingham', THU: 'Nottingham', FRI: 'Nottingham' },
       THOMAS: { MON: 'London +2', TUE: 'London +2', WED: 'London +2', THU: 'London +2', FRI: 'Travelling' },
-    },
-    stays: {
-      DAVID: { MON: true, TUE: true, WED: true, THU: true },
-      THOMAS: { MON: true, TUE: true, WED: true, THU: true },
     },
   },
   {

@@ -5,18 +5,15 @@ import {
   CalendarRange,
   Check,
   Cloud,
-  Copy,
   Eraser,
-  FileSpreadsheet,
+  LayoutGrid,
   LayoutTemplate,
-  Moon,
+  MapPin,
   Printer,
   RotateCcw,
-  Search,
   Share2,
   Trash2,
   Undo2,
-  ZoomIn,
 } from 'lucide-react';
 import {
   AndroidIcon,
@@ -135,17 +132,16 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
             <div className="flex items-center gap-2 text-xs font-bold text-[#0369A1]">
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Quick Guide · SPV Crew Locations</span>
+              <LayoutGrid className="w-4 h-4" />
+              <span>Quick Guide · Simples Crew Locations</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E252B] tracking-tight leading-tight">
-              SPV Crew Locations — Studio &amp; Paper Schedule
+              Simples — Weekly Crew Locations
             </h1>
             <p className="text-xs sm:text-sm text-[#475569] leading-relaxed">
-              Every essential control stays right in the top bar—no bottom menu bar and no pop-up
-              menu cards. Switch anytime between <strong>Studio</strong> (a zero-scroll one-screen
-              swipe grid) and <strong>Paper</strong> (direct typing, drag-and-drop copy, A4 PDF,
-              and WhatsApp export).
+              Fit every crew member and all 7 days on one screen with zero scrolling. Pick a city
+              at the bottom, tap or swipe across days, check Mon–Fri gaps, and share an A4 PDF in
+              one tap.
             </p>
           </div>
 
@@ -154,22 +150,22 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
             onClick={onGoToSchedule}
             className="h-11 px-4 rounded-xl bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
-            <FileSpreadsheet className="w-4 h-4" />
+            <LayoutGrid className="w-4 h-4" />
             <span>Back to Schedule</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </section>
 
-      {/* 1. Studio + Paper Overview */}
+      {/* 1. Everything Visible on Screen */}
       <section className="bg-white border border-[#DCE2E8] rounded-xl p-5 sm:p-6 space-y-3.5">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-[#1E252B]">
-            1. Everything Visible on Screen
+            1. One-Screen Grid &amp; Sites
           </h2>
           <p className="text-xs sm:text-sm text-[#64748B]">
-            Minimal, always-visible buttons at the top give instant access to weeks, gaps, sharing,
-            and undo.
+            Tap <strong>? Simples</strong> for this guide, change weeks at the top right, and use
+            the bottom strip for fast painting, Undo, Clear, and PDF export.
           </p>
         </div>
 
@@ -177,121 +173,118 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-sky-50/40 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#0369A1]">
               <LayoutTemplate className="w-4 h-4 shrink-0" />
-              <span>Studio (One-Screen Grid)</span>
+              <span>Tap &amp; Swipe Grid</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Fits all crew and all 7 days on one phone screen. Pick a city at the bottom, choose{' '}
-              <strong>1 Day / Mon–Fri / Sat–Sun</strong>, <strong>+1</strong> or{' '}
-              <strong>STAY</strong>, and tap or swipe across cells.
+              Pick a city at the bottom, choose <strong>1 Day / Mon–Fri / Sat–Sun</strong>, then tap
+              or swipe across cells.
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl border border-[#DCE2E8] bg-indigo-50/40 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-900">
+              <MapPin className="w-4 h-4 shrink-0" />
+              <span>Sites Breakdown</span>
+            </div>
+            <p className="text-xs text-[#475569] leading-relaxed">
+              Switch to <strong>Sites</strong> (or view the right panel on desktop) to see crew
+              grouped by location, adjust <strong>+1 / +2</strong> helpers, or remove shifts.
             </p>
           </div>
 
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-amber-50/40 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-amber-900">
-              <Copy className="w-4 h-4 shrink-0" />
-              <span>Paper (Direct Type &amp; Drag)</span>
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Check &amp; Share PDF</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Tap any cell to type or pick quick location chips. Hold &amp; drag{' '}
-              <strong>horizontally</strong> to copy across days, or <strong>vertically</strong> to
-              drop into another worker&apos;s cell.
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl border border-[#DCE2E8] bg-emerald-50/40 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-800">
-              <CalendarRange className="w-4 h-4 shrink-0" />
-              <span>Week, Gaps &amp; Copy Prev</span>
-            </div>
-            <p className="text-xs text-[#475569] leading-relaxed">
-              Use <strong>&lt; Date &gt;</strong> to move weeks or jump to any Monday, tap{' '}
-              <strong>Gaps</strong> to jump straight to the next empty weekday slot, or tap{' '}
-              <strong>Copy Prev</strong> to fill blanks from last week.
+              When Mon–Fri slots are still open, tap <strong>Check</strong> to inspect what&apos;s
+              filled and missing—or share the A4 PDF anyway. Once full, it turns green{' '}
+              <strong>Share</strong>.
             </p>
           </div>
 
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E252B]">
-              <Share2 className="w-4 h-4 text-[#00AEEF] shrink-0" />
-              <span>1-Tap WhatsApp, PDF &amp; Undo</span>
+              <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Clear, Week &amp; Undo</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Send directly via <strong>WhatsApp</strong>, save/share an A4 <strong>PDF</strong>,
-              step back with <strong>Undo</strong> (up to 25 changes), or clear Sat–Sun / week from
-              the inline <strong>Clear</strong> bar.
+              Use <strong>&lt; Date &gt;</strong> to change weeks, <strong>Clear</strong> for Clear
+              Week / Saturday–Sunday, <strong>Erase</strong> for single cells, and{' '}
+              <strong>Undo</strong> to step back up to 25 changes.
             </p>
           </div>
         </div>
       </section>
 
-      {/* 2. Smart Sheet Controls */}
+      {/* 2. Smart Highlights */}
       <section className="bg-white border border-[#DCE2E8] rounded-xl p-5 sm:p-6 space-y-4">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-[#1E252B]">
-            2. Paper Sheet &amp; Studio Highlights
+            2. Quick Tips
           </h2>
           <p className="text-xs sm:text-sm text-[#64748B]">
-            Screen controls stay hidden automatically when exporting or printing A4 PDFs.
+            Built for fast thumb control on phones and full overview on desktop.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-slate-200 text-[#1E252B] flex items-center justify-center shrink-0">
-                <Search className="w-4 h-4" />
+              <div className="w-8 h-8 rounded-lg bg-sky-100 text-[#0369A1] flex items-center justify-center shrink-0">
+                <CalendarRange className="w-4 h-4" />
               </div>
-              <h3 className="text-xs sm:text-sm font-bold text-[#1E252B]">Smart Filter Row</h3>
+              <h3 className="text-xs sm:text-sm font-bold text-[#1E252B]">Tap Crew Name = M–F</h3>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Filter instantly by <strong>All</strong>, <strong>Gaps</strong>, <strong>OFF</strong>,
-              7-day alerts, active <strong>cities</strong>, or <strong>STAY</strong> right above
-              the paper table.
+              Tap any worker&apos;s name on the left to fill all 5 weekdays (Mon–Fri) with the
+              selected city in one tap.
             </p>
           </div>
 
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                <Moon className="w-4 h-4" />
+              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                <Share2 className="w-4 h-4" />
               </div>
               <h3 className="text-xs sm:text-sm font-bold text-[#1E252B]">
-                STAY Nights &amp; Weekends
+                Green Share When Ready
               </h3>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Saturdays and Sundays are shaded soft green as optional rest days.{' '}
-              <strong>STAY</strong> calculates overnight nights automatically beside each name.
+              Saturdays and Sundays are shaded soft green as optional rest days. Filling every
+              crew&apos;s Mon–Fri turns <strong>Check</strong> into green <strong>Share</strong>.
             </p>
           </div>
 
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
-                <Trash2 className="w-4 h-4" />
+                <Eraser className="w-4 h-4" />
               </div>
               <h3 className="text-xs sm:text-sm font-bold text-[#1E252B]">
-                Double-Tap to Clear
+                Swipe Erase or Clear
               </h3>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              In Paper mode, quickly <strong>double-tap</strong> any filled cell for an instant{' '}
-              <strong>No · Clear</strong> bar right beside the cell.
+              Select <strong>Erase</strong> in the bottom palette to tap or swipe-clear cells, or
+              tap red <strong>Clear</strong> for Sat–Sun / full week reset.
             </p>
           </div>
 
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#0369A1] border border-sky-200 flex items-center justify-center shrink-0">
-                <ZoomIn className="w-4 h-4" />
+              <div className="w-8 h-8 rounded-lg bg-slate-200 text-[#1E252B] flex items-center justify-center shrink-0">
+                <Undo2 className="w-4 h-4" />
               </div>
               <h3 className="text-xs sm:text-sm font-bold text-[#1E252B]">
-                200% Zoom &amp; 25-Step Undo
+                25-Step Undo
               </h3>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Pinch on the Paper sheet or tap <strong>200% / Fit</strong> in the top bar. Press{' '}
-              <strong>Undo</strong> (or Ctrl+Z) anytime up to 25 steps.
+              Press <strong>Undo</strong> (or Ctrl+Z) anytime to step back through up to 25 recent
+              schedule edits.
             </p>
           </div>
         </div>
