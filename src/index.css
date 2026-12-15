@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    overscroll-behavior-y: contain;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth scroll containment for zoomed schedule viewport */
+.zoom-sheet-viewport {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Custom subtle scrollbars for the PDF horizontal container on mobile */
+.sheet-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.sheet-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.sheet-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Prevent mobile long-press blue full-page selection / callout across the schedule sheet */
+.sheet-touch-surface,
+.sheet-touch-surface * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sheet-touch-surface input.sheet-cell-editable {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-sheet-wrapper {
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    transform: none !important;
+  }
+
+  .print-hide {
+    display: none !important;
+  }
+}
+
+/* iPhone Home Screen / Safari top status-bar clearance */
+.ios-top-safe-shield {
+  height: env(safe-area-inset-top, 0px);
+}
+
+.ios-main-safe-top {
+  padding-top: 8px;
+}
+
+@media (min-width: 640px) {
+  .ios-main-safe-top {
+    padding-top: 10px;
+  }
+}
+
+@media all and (display-mode: standalone) {
+  .ios-top-safe-shield {
+    height: calc(max(env(safe-area-inset-top, 0px), 44px) + 10px);
+  }
+
+  .ios-main-safe-top {
+    padding-top: 10px;
+  }
+}
+
+html.ios-standalone .ios-top-safe-shield {
+  height: calc(max(env(safe-area-inset-top, 0px), 44px) + 10px);
+}
+
+html.ios-standalone .ios-main-safe-top {
+  padding-top: 10px;
+}
