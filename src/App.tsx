@@ -6,10 +6,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Database,
   HelpCircle,
   LayoutGrid,
   MapPin,
   Share2,
+  Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { DispatchStudioView } from './components/DispatchStudioView';
@@ -172,6 +175,7 @@ export default function App() {
   const [studioSubView, setStudioSubView] = useState<'grid' | 'sites'>('grid');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showCheckModal, setShowCheckModal] = useState(false);
+  const [showDemoModal, setShowDemoModal] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -826,15 +830,16 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!showCheckModal) return;
+    if (!showCheckModal && !showDemoModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowCheckModal(false);
+        setShowDemoModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCheckModal]);
+  }, [showCheckModal, showDemoModal]);
 
   if (crewViewToken) {
     return (
@@ -875,32 +880,22 @@ export default function App() {
             : 'flex-1 px-2 sm:px-4 ios-main-safe-top pb-6'
         }
       >
-        {/* Single-Row Top Bar: ? Simples (Guide) + Equal Grid/Sites + Week Commencing */}
+        {/* Single-Row Top Bar: Simples + Grid/Sites (left), Week Commencing (center), ? About (right) */}
         <header className="print-hide shrink-0 w-full mx-auto mb-1.5 max-w-[1260px]">
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 min-w-0">
+          <div className="flex items-center justify-between gap-1 sm:gap-2">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowGuide((v) => !v)}
-                aria-expanded={showGuide}
-                title={showGuide ? 'Back to Schedule' : 'About & How to Use'}
-                className={`h-8 px-2 sm:px-2.5 rounded-lg text-[11px] font-extrabold tracking-tight inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                  showGuide
-                    ? 'bg-[#00AEEF] text-white'
-                    : 'bg-[#343E46] hover:bg-[#2A333A] text-white'
+                onClick={() => setShowDemoModal((v) => !v)}
+                aria-expanded={showDemoModal}
+                title="About this demo version"
+                className={`w-[58px] sm:w-[76px] h-8 px-1.5 rounded-lg text-white text-[10.5px] sm:text-[11px] font-extrabold tracking-tight inline-flex items-center justify-center whitespace-nowrap shrink-0 transition-colors ${
+                  showDemoModal
+                    ? 'bg-[#00AEEF]'
+                    : 'bg-[#343E46] hover:bg-[#47535D]'
                 }`}
               >
-                {showGuide ? (
-                  <>
-                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span>Back</span>
-                  </>
-                ) : (
-                  <>
-                    <HelpCircle className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />
-                    <span>Simples</span>
-                  </>
-                )}
+                <span>Simples</span>
               </button>
 
               {!showGuide && (
@@ -908,7 +903,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setStudioSubView('grid')}
-                    className={`h-7 px-2 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                    className={`w-[54px] sm:w-[72px] h-7 px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                       studioSubView === 'grid'
                         ? 'bg-[#00AEEF] text-white'
                         : 'text-[#64748B] hover:text-[#1E252B]'
@@ -920,7 +915,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setStudioSubView('sites')}
-                    className={`h-7 px-2 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                    className={`w-[54px] sm:w-[72px] h-7 px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                       studioSubView === 'sites'
                         ? 'bg-[#00AEEF] text-white'
                         : 'text-[#64748B] hover:text-[#1E252B]'
@@ -933,21 +928,21 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              {/* Direct Week Commencing Stepper (< Date >) */}
-              <div className="inline-flex items-center bg-white border border-[#DCE2E8] rounded-lg h-8 overflow-hidden">
+            {/* Center: Direct Week Commencing Stepper (< Date >) */}
+            <div className="flex-1 flex justify-center min-w-0">
+              <div className="inline-flex items-center bg-white border border-[#DCE2E8] rounded-lg h-8 overflow-hidden shrink-0">
                 <button
                   type="button"
                   onClick={() => handleSelectWeek(shiftWeekStart(weekStart, -1))}
                   aria-label="Previous week"
                   title="Previous week"
-                  className="h-full px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-r border-[#E2E8F0]"
+                  className="h-full px-1 sm:px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-r border-[#E2E8F0]"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
                 <label
                   title="Week commencing — pick date"
-                  className="relative h-full px-1.5 sm:px-2 flex items-center gap-1 text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
+                  className="relative h-full px-1.5 sm:px-2.5 flex items-center gap-1 text-[10.5px] sm:text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
                 >
                   <CalendarRange className="w-3 h-3 text-[#00AEEF] shrink-0" />
                   <span>{days[0]?.dateLabel || weekStart}</span>
@@ -968,11 +963,38 @@ export default function App() {
                   onClick={() => handleSelectWeek(shiftWeekStart(weekStart, 1))}
                   aria-label="Next week"
                   title="Next week"
-                  className="h-full px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-l border-[#E2E8F0]"
+                  className="h-full px-1 sm:px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-l border-[#E2E8F0]"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
+            </div>
+
+            {/* Right Corner: ? About */}
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowGuide((v) => !v)}
+                aria-expanded={showGuide}
+                title={showGuide ? 'Back to Schedule' : 'About & How to Use'}
+                className={`w-[58px] sm:w-[76px] h-8 px-1.5 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                  showGuide
+                    ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
+                    : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
+                }`}
+              >
+                {showGuide ? (
+                  <>
+                    <ArrowLeft className="w-3 h-3 shrink-0" />
+                    <span>Back</span>
+                  </>
+                ) : (
+                  <>
+                    <HelpCircle className="w-3 h-3 shrink-0" />
+                    <span>About</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </header>
@@ -1159,6 +1181,98 @@ export default function App() {
               >
                 <Share2 className="w-3.5 h-3.5 shrink-0" />
                 <span>Share PDF Anyway</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Simples Demo & Production Overview Modal */}
+      {showDemoModal && (
+        <div
+          className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-4"
+          onClick={() => setShowDemoModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="simples-demo-title"
+        >
+          <div
+            className="w-full max-w-[420px] bg-white rounded-2xl border border-[#DCE2E8] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-4 py-3 border-b border-[#EEF1F5] flex items-center justify-between gap-2 bg-[#F8FAFC]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-sky-100 text-[#0369A1] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2
+                    id="simples-demo-title"
+                    className="text-sm font-extrabold text-[#1E252B] truncate"
+                  >
+                    Simples · Demo Version
+                  </h2>
+                  <p className="text-[11px] text-[#64748B]">
+                    Weekly crew locations sandbox
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDemoModal(false)}
+                aria-label="Close info dialog"
+                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#1E252B] hover:bg-slate-200/60"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 space-y-3 text-xs leading-relaxed text-[#475569]">
+              <div className="p-3 rounded-xl border border-sky-200 bg-sky-50/60 space-y-1">
+                <div className="font-extrabold text-[#0369A1] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>Try &amp; Practice Freely</span>
+                </div>
+                <p>
+                  Welcome to the interactive <strong>demo version</strong> of Simples. Feel free to
+                  test assigning crews, swiping across days, checking Mon–Fri coverage, switching to
+                  Sites, and exporting A4 PDF schedules.
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-1.5">
+                <div className="font-extrabold text-[#1E252B] flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5 text-[#00AEEF] shrink-0" />
+                  <span>Full Live Version</span>
+                </div>
+                <p>
+                  In the full production release, dedicated{' '}
+                  <span className="font-semibold text-[#1E252B]">team accounts</span> and a{' '}
+                  <span className="font-semibold text-[#1E252B]">shared central database</span> keep
+                  all planners and crew views synced in real time across phones and desktops.
+                </p>
+                <div className="pt-1 flex items-center gap-3 text-[11px] font-semibold text-[#64748B]">
+                  <span className="inline-flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-[#0369A1]" />
+                    User accounts
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Database className="w-3.5 h-3.5 text-[#0369A1]" />
+                    Shared database
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-3 border-t border-[#EEF1F5] bg-[#F8FAFC]">
+              <button
+                type="button"
+                onClick={() => setShowDemoModal(false)}
+                className="h-10 w-full rounded-xl bg-[#343E46] hover:bg-[#2A333A] text-white text-xs font-bold transition-colors"
+              >
+                Start Practicing
               </button>
             </div>
           </div>

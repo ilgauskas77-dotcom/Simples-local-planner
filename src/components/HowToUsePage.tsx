@@ -164,8 +164,8 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
             1. One-Screen Grid &amp; Sites
           </h2>
           <p className="text-xs sm:text-sm text-[#64748B]">
-            Tap <strong>? Simples</strong> for this guide, change weeks at the top right, and use
-            the bottom strip for fast painting, Undo, Clear, and PDF export.
+            Change weeks in the top bar, open <strong>? About</strong> for this guide, and use the
+            bottom strip for fast painting, Undo, Clear, and PDF export.
           </p>
         </div>
 

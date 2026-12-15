@@ -141,7 +141,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   onAddActiveLocation,
   studioSubView,
 }) => {
-  const [armedCity, setArmedCity] = useState<string>(() => activeLocations[0] || 'Leeds');
+  const [armedCity, setArmedCity] = useState<string>('');
   const [paintSpan, setPaintSpan] = useState<PaintSpan>('1d');
 
   const [showCustomCityModal, setShowCustomCityModal] = useState(false);
@@ -162,6 +162,19 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     []
   );
   const isPointerDownRef = useRef(false);
+  const pointerStartRef = useRef<{
+    x: number;
+    y: number;
+    pointerType: string;
+    scrollTop: number;
+    windowScrollY: number;
+  } | null>(null);
+  const unarmedTapRef = useRef<{
+    x: number;
+    y: number;
+    scrollTop: number;
+    windowScrollY: number;
+  } | null>(null);
   const strokeCoordsRef = useRef<Array<{ rowIndex: number; colIndex: number }>>([]);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -200,10 +213,10 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
       seen.add(low);
       list.push(clean);
     };
-    if (armedCity && armedCity !== ERASER_VALUE) push(armedCity);
-    activeCities.forEach(push);
     activeLocations.forEach(push);
+    activeCities.forEach(push);
     STATUS_TILES.forEach(push);
+    if (armedCity && armedCity !== ERASER_VALUE) push(armedCity);
     return list;
   }, [activeCities, activeLocations, armedCity]);
 
@@ -281,11 +294,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   const selectTile = (tile: string) => {
     setPendingConflict(null);
     if (tile === ERASER_VALUE) {
-      setArmedCity(ERASER_VALUE);
+      setArmedCity((prev) => (prev === ERASER_VALUE ? '' : ERASER_VALUE));
       return;
     }
     const clean = stripHelperSuffix(tile);
-    setArmedCity(clean);
+    setArmedCity((prev) => (prev.toLowerCase() === clean.toLowerCase() ? '' : clean));
   };
 
   const applyPairsToSchedule = useCallback(
@@ -293,7 +306,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
       pairs: Array<{ employeeId: string; dayKey: string }>,
       allowConflictPrompt: boolean
     ) => {
-      if (pairs.length === 0) return;
+      if (!armedCity || pairs.length === 0) return;
 
       if (isEraser) {
         onBatchClear({
@@ -375,7 +388,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   // Execute an exact set of cells (supports arbitrary swipe strokes accurately)
   const commitStroke = useCallback(
     (coords: Array<{ rowIndex: number; colIndex: number }>) => {
-      if (coords.length === 0) return;
+      if (!armedCity || coords.length === 0) return;
 
       // Single tap -> apply paintSpan (1d, mon-fri, or sat-sun)
       if (coords.length === 1) {
@@ -543,6 +556,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     },
     [
       applyPairsToSchedule,
+      armedCity,
       armedValue,
       days,
       isEraser,
@@ -556,6 +570,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   );
 
   const handleWorkerNameTap = (empId: string, empName: string) => {
+    if (!armedCity) {
+      setNotice('Tap a city below first');
+      return;
+    }
+
     const monFriDays = days.slice(0, 5);
     const monFriKeys = monFriDays.map((d) => d.key);
 
@@ -582,17 +601,83 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     );
   };
 
+  const cancelActiveStroke = useCallback(() => {
+    isPointerDownRef.current = false;
+    pointerStartRef.current = null;
+    unarmedTapRef.current = null;
+    strokeCoordsRef.current = [];
+    setStrokeCoords([]);
+  }, []);
+
   const handleGridPointerDown = (rowIndex: number, colIndex: number, e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const scrollTop = gridContainerRef.current?.scrollTop ?? 0;
+    const windowScrollY = window.scrollY;
+
+    if (!armedCity) {
+      unarmedTapRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        scrollTop,
+        windowScrollY,
+      };
+      return;
+    }
+
     setPendingConflict(null);
     isPointerDownRef.current = true;
+    pointerStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerType: e.pointerType,
+      scrollTop,
+      windowScrollY,
+    };
     const initial = [{ rowIndex, colIndex }];
     strokeCoordsRef.current = initial;
     setStrokeCoords(initial);
   };
 
   const handleGridPointerMove = (e: React.PointerEvent) => {
+    const start = pointerStartRef.current;
+    const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
+    const currentWindowScrollY = window.scrollY;
+
+    if (unarmedTapRef.current) {
+      const dx = Math.abs(e.clientX - unarmedTapRef.current.x);
+      const dy = Math.abs(e.clientY - unarmedTapRef.current.y);
+      if (
+        dx > 8 ||
+        dy > 8 ||
+        Math.abs(currentScrollTop - unarmedTapRef.current.scrollTop) > 3 ||
+        Math.abs(currentWindowScrollY - unarmedTapRef.current.windowScrollY) > 3
+      ) {
+        unarmedTapRef.current = null;
+      }
+    }
+
     if (!isPointerDownRef.current) return;
+
+    if (start) {
+      if (
+        Math.abs(currentScrollTop - start.scrollTop) > 3 ||
+        Math.abs(currentWindowScrollY - start.windowScrollY) > 3
+      ) {
+        cancelActiveStroke();
+        return;
+      }
+
+      if (start.pointerType === 'touch') {
+        const dx = Math.abs(e.clientX - start.x);
+        const dy = Math.abs(e.clientY - start.y);
+        if (dy > 14 && dy > dx * 1.25) {
+          cancelActiveStroke();
+          return;
+        }
+      }
+    }
+
     const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
     const cellEl = el?.closest('[data-studio-row][data-studio-col]') as HTMLElement | null;
     if (!cellEl) return;
@@ -631,27 +716,60 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   };
 
   const handleGridPointerEnd = useCallback(() => {
+    if (unarmedTapRef.current) {
+      const tap = unarmedTapRef.current;
+      unarmedTapRef.current = null;
+      const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
+      if (
+        Math.abs(currentScrollTop - tap.scrollTop) <= 3 &&
+        Math.abs(window.scrollY - tap.windowScrollY) <= 3
+      ) {
+        setNotice('Tap a city below first');
+      }
+      return;
+    }
+
     if (!isPointerDownRef.current) return;
-    isPointerDownRef.current = false;
+    const start = pointerStartRef.current;
     const finalCoords = strokeCoordsRef.current;
+    isPointerDownRef.current = false;
+    pointerStartRef.current = null;
     strokeCoordsRef.current = [];
     setStrokeCoords([]);
+
+    if (start) {
+      const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
+      if (
+        Math.abs(currentScrollTop - start.scrollTop) > 3 ||
+        Math.abs(window.scrollY - start.windowScrollY) > 3
+      ) {
+        return;
+      }
+    }
+
     commitStroke(finalCoords);
   }, [commitStroke]);
 
   useEffect(() => {
     const onWindowUp = () => {
-      if (isPointerDownRef.current) {
+      if (isPointerDownRef.current || unarmedTapRef.current) {
         handleGridPointerEnd();
       }
     };
+    const onWindowCancel = () => {
+      if (isPointerDownRef.current || unarmedTapRef.current) {
+        cancelActiveStroke();
+      }
+    };
     window.addEventListener('pointerup', onWindowUp);
-    window.addEventListener('pointercancel', onWindowUp);
+    window.addEventListener('pointercancel', onWindowCancel);
+    window.addEventListener('scroll', onWindowCancel, { passive: true });
     return () => {
       window.removeEventListener('pointerup', onWindowUp);
-      window.removeEventListener('pointercancel', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowCancel);
+      window.removeEventListener('scroll', onWindowCancel);
     };
-  }, [handleGridPointerEnd]);
+  }, [cancelActiveStroke, handleGridPointerEnd]);
 
   const strokeKeySet = useMemo(() => {
     const s = new Set<string>();
@@ -700,7 +818,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     const clean = stripHelperSuffix(customCityDraft);
     if (!clean) return;
     onAddActiveLocation(clean);
-    selectTile(clean);
+    setPendingConflict(null);
+    setArmedCity(clean);
     setCustomCityDraft('');
     setShowCustomCityModal(false);
     resetBrowserZoom(false);
@@ -766,7 +885,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                     onClick={() => selectTile(site.title)}
                     className="text-[10.5px] font-bold text-[#0369A1] hover:underline shrink-0"
                   >
-                    Arm
+                    {armedCity.toLowerCase() === site.title.toLowerCase() ? 'Armed' : 'Arm'}
                   </button>
                 </div>
 
@@ -885,9 +1004,14 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
           <div
             ref={gridContainerRef}
             onPointerMove={handleGridPointerMove}
+            onScroll={() => {
+              if (isPointerDownRef.current || unarmedTapRef.current) {
+                cancelActiveStroke();
+              }
+            }}
             style={{
               gridTemplateRows: `repeat(${Math.max(1, schedule.employees.length)}, minmax(0, 1fr))`,
-              touchAction: 'none',
+              touchAction: 'pan-y',
             }}
             className="flex-1 min-h-0 grid divide-y divide-[#EEF1F5] overflow-y-auto no-scrollbar"
           >
@@ -991,25 +1115,25 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
 
       {/* Inline Clear Confirmation (compact 3 choices right-aligned above Clear) OR Conflict OR Feedback Bar */}
       {showClearConfirm ? (
-        <div className="shrink-0 flex items-center justify-end gap-1 text-[10.5px] sm:text-[11px]">
+        <div className="shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 text-[11px] sm:text-xs">
           <button
             type="button"
             onClick={onClearWeek}
-            className="h-7 px-2 sm:px-3 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold whitespace-nowrap"
+            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold whitespace-nowrap"
           >
             Clear Week
           </button>
           <button
             type="button"
             onClick={onClearWeekends}
-            className="h-7 px-2 sm:px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold whitespace-nowrap"
+            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold whitespace-nowrap"
           >
             Sat–Sun
           </button>
           <button
             type="button"
             onClick={onCloseClearConfirm}
-            className="h-7 px-2 sm:px-3 rounded-lg bg-white hover:bg-slate-50 border border-[#DCE2E8] text-[#475569] font-bold whitespace-nowrap"
+            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-[#DCE2E8] text-[#475569] font-bold whitespace-nowrap"
           >
             Close
           </button>
@@ -1057,10 +1181,10 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
 
       {/* Bottom Thumb Zone: Modifier Strip (Span + Undo, Clear, Share/Check) + City Palette */}
       <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2 space-y-1.5">
-        {/* Compact Smart Modifier Strip */}
-        <div className="flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
-          {/* Left: Span Mode */}
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] shrink-0">
+        {/* Compact Smart Modifier Strip (same h-9 height as city palette, spaced cleanly) */}
+        <div className="flex items-center justify-between gap-2 sm:gap-4 overflow-x-auto no-scrollbar">
+          {/* Left: Span Mode with spacing */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {(
               [
                 { id: '1d' as const, label: '1 Day' },
@@ -1074,14 +1198,14 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                   key={sp.id}
                   type="button"
                   onClick={() => setPaintSpan(sp.id)}
-                  className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap transition-colors ${
+                  className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors ${
                     active
                       ? sp.id === 'sat-sun'
-                        ? 'bg-[#2C4B3E] text-white'
-                        : 'bg-[#343E46] text-white'
+                        ? 'bg-[#2C4B3E] border-[#2C4B3E] text-white'
+                        : 'bg-[#343E46] border-[#343E46] text-white'
                       : sp.id === 'sat-sun'
-                        ? 'text-[#2C4B3E] hover:bg-emerald-50'
-                        : 'text-[#475569] hover:text-[#1E252B]'
+                        ? 'bg-emerald-50/70 border-[#DCE2E8] text-[#2C4B3E] hover:border-[#2C4B3E]'
+                        : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#475569] hover:text-[#1E252B] hover:border-[#94A3B8]'
                   }`}
                 >
                   {sp.label}
@@ -1090,21 +1214,21 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             })}
           </div>
 
-          {/* Right: Undo (before Clear) + Soft Rose Clear + Green Share / Soft Amber Check */}
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Right: Undo (starting around middle) + Soft Rose Clear + Green Share / Soft Amber Check */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               disabled={!canUndo}
               onClick={onUndo}
               aria-label="Undo last change"
               title={canUndo ? 'Undo last change' : 'Nothing to undo'}
-              className={`h-7 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                 canUndo
                   ? 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
                   : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#CBD5E1] cursor-not-allowed'
               }`}
             >
-              <Undo2 className="w-3 h-3 shrink-0" />
+              <Undo2 className="w-3.5 h-3.5 shrink-0" />
               <span>Undo</span>
             </button>
 
@@ -1113,13 +1237,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
               onClick={onToggleClearConfirm}
               aria-expanded={showClearConfirm}
               title="Clear week or Sat–Sun shifts"
-              className={`h-7 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                 showClearConfirm
                   ? 'bg-rose-100 border-rose-300 text-rose-800'
                   : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
               }`}
             >
-              <Trash2 className="w-3 h-3 shrink-0" />
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>Clear</span>
             </button>
 
@@ -1128,9 +1252,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                 type="button"
                 onClick={onSharePdf}
                 title="All Mon–Fri slots filled — Share or download A4 PDF"
-                className="h-7 px-2.5 sm:px-3.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                className="h-9 px-2.5 sm:px-4 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
               >
-                <Share2 className="w-3 h-3 shrink-0" />
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
                 <span>Share</span>
               </button>
             ) : (
@@ -1138,9 +1262,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                 type="button"
                 onClick={onOpenCheckModal}
                 title="Check missing Mon–Fri slots or share PDF anyway"
-                className="h-7 px-2 sm:px-3 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                className="h-9 px-2 sm:px-3.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
               >
-                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>Check</span>
               </button>
             )}
