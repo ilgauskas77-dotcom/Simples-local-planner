@@ -75,9 +75,9 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               <span>Grid &amp; Sites</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Use <strong>Grid</strong> for the 7-day crew table and <strong>Sites</strong> to view
-              crew grouped by site, toggle <strong>+0 / +1 / +2</strong> helpers, or clear a worker
-              from a site. On wide screens both stay side by side.
+              Use the <strong>Grid</strong> and <strong>Sites</strong> buttons on the top left to
+              switch between the 7-day crew table and the crew-by-site breakdown (with{' '}
+              <strong>+0 / +1 / +2</strong> helpers). On wide screens both stay side by side.
             </p>
           </div>
 
@@ -95,11 +95,13 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-emerald-50/40 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
               <Share2 className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>Green Share Button</span>
+              <span>Share &amp; About</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Tap <strong>Share</strong> at the top right anytime. If any Mon–Fri slots are still
-              empty, it shows a quick gap summary first—then shares or downloads an A4 landscape PDF.
+              Tap the green <strong>Share</strong> button at the top right anytime—if any Mon–Fri
+              slots are empty it shows a quick gap check first, then shares or downloads an A4
+              landscape PDF. Tap <strong>About</strong> (or <strong>Back</strong>) next to it to
+              toggle this guide.
             </p>
           </div>
         </div>
@@ -123,8 +125,8 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               <span>Tap or Swipe Sites</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Pick a site in the bottom bar, then tap a cell or swipe across multiple days to fill.
-              Tap the selected site again to deselect it before scrolling.
+              Pick a site or <strong>OFF</strong> in the bottom bar, then tap a cell or swipe across
+              multiple days to fill. Tap the selected button again to deselect it before scrolling.
             </p>
           </div>
 
@@ -134,8 +136,8 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               <span>Tap Crew Name = Mon–Fri</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              With a site selected, tap any worker&apos;s name on the left to fill all 5 weekdays
-              (Mon–Fri) in one tap—or clear Mon–Fri if already set to that site.
+              With a site or <strong>OFF</strong> selected, tap any worker&apos;s name on the left to
+              fill all 5 weekdays (Mon–Fri) in one tap—or clear Mon–Fri if already set to it.
             </p>
           </div>
 
@@ -156,7 +158,7 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               <span>+ Site &amp; Extra Crew</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Tap <strong>+ Site</strong> at the bottom left to add a site,{' '}
+              Tap the blue <strong>+ Site</strong> button at the bottom left to add a site,{' '}
               <strong>press &amp; hold any site</strong> in the bottom bar to remove it, or tap{' '}
               <UserPlus className="w-3.5 h-3.5 inline text-[#0369A1]" /> in <strong>CREW</strong> to
               add extra crew.

@@ -58,7 +58,7 @@ interface DispatchStudioViewProps {
   studioSubView: 'grid' | 'sites';
 }
 
-const STATUS_TILES = ['OFF', 'HOLIDAY'] as const;
+const STATUS_TILES = ['OFF'] as const;
 const NON_WORK_KEYS = new Set(['OFF', 'HOLIDAY', 'SICK', 'LEAVE']);
 const ERASER_VALUE = '__ERASER__';
 const HIDDEN_BOTTOM_TILES_KEY = 'spv_hidden_bottom_tiles_v1';
@@ -1347,7 +1347,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
           <button
             type="button"
             onClick={() => setShowCustomCityModal(true)}
-            className="h-9 px-2 sm:px-2.5 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#00AEEF] bg-[#F8FAFC] text-xs font-bold text-[#0369A1] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="h-9 px-2 sm:px-2.5 rounded-lg border border-[#00AEEF] bg-[#00AEEF] hover:bg-[#0099D4] text-xs font-bold text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Site</span>
@@ -1377,10 +1377,10 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                 className={`h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors select-none ${
                   active
                     ? isOff
-                      ? 'bg-rose-700 border-rose-700 text-white shadow-xs'
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
                       : 'bg-[#00AEEF] border-[#00AEEF] text-white shadow-xs'
                     : isOff
-                      ? 'bg-rose-50/75 border-rose-200 text-rose-900 hover:border-rose-400'
+                      ? 'bg-white border-rose-200 text-rose-600 hover:border-rose-400'
                       : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
                 }`}
               >
@@ -1395,7 +1395,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
             className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               isEraser
                 ? 'bg-rose-600 border-rose-600 text-white'
-                : 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
+                : 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100'
             }`}
           >
             <Eraser className="w-3.5 h-3.5" />
@@ -1409,7 +1409,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
             className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               showClearConfirm
                 ? 'bg-rose-600 border-rose-600 text-white'
-                : 'bg-rose-50/70 border-rose-200 text-rose-700 hover:bg-rose-100'
+                : 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100'
             }`}
           >
             <Trash2 className="w-3.5 h-3.5" />

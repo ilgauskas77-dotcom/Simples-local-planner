@@ -859,20 +859,20 @@ export default function App() {
             : 'flex-1 px-2 sm:px-4 ios-main-safe-top pb-6'
         }
       >
-        {/* Single-Row Top Bar: Grid/Sites (left), Week Commencing (center), Green PDF + White About (right) */}
+        {/* Single-Row Top Bar: Grid & Sites (left), Week Commencing (center), Share & About (right) */}
         <header className="print-hide shrink-0 w-full mx-auto mb-1.5 max-w-[1260px]">
           <div className="flex items-center justify-between gap-1 sm:gap-2">
-            <div className="flex items-center shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {!showGuide ? (
                 <>
-                  <div className="lg:hidden grid grid-cols-2 items-center h-8 p-0.5 rounded-lg bg-white border border-[#DCE2E8] shrink-0">
+                  <div className="lg:hidden flex items-center gap-1 sm:gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => setStudioSubView('grid')}
-                      className={`w-[50px] sm:w-[68px] h-full px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                      className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                         studioSubView === 'grid'
-                          ? 'bg-[#00AEEF] text-white'
-                          : 'text-[#64748B] hover:text-[#1E252B]'
+                          ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
+                          : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
                       }`}
                     >
                       <LayoutGrid className="w-3 h-3 shrink-0" />
@@ -881,20 +881,20 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setStudioSubView('sites')}
-                      className={`w-[50px] sm:w-[68px] h-full px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                      className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                         studioSubView === 'sites'
-                          ? 'bg-[#00AEEF] text-white'
-                          : 'text-[#64748B] hover:text-[#1E252B]'
+                          ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
+                          : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
                       }`}
                     >
                       <MapPin className="w-3 h-3 shrink-0" />
                       <span>Sites</span>
                     </button>
                   </div>
-                  <div className="hidden lg:block w-[136px] shrink-0" aria-hidden="true" />
+                  <div className="hidden lg:block w-[154px] shrink-0" aria-hidden="true" />
                 </>
               ) : (
-                <div className="w-[104px] sm:w-[136px] shrink-0" aria-hidden="true" />
+                <div className="w-[116px] sm:w-[154px] shrink-0" aria-hidden="true" />
               )}
             </div>
 
@@ -912,7 +912,7 @@ export default function App() {
                 </button>
                 <label
                   title="Week commencing — pick date"
-                  className="relative h-full px-1.5 sm:px-2.5 flex items-center gap-1 text-[10.5px] sm:text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
+                  className="relative h-full px-1 sm:px-2.5 flex items-center gap-1 text-[10.5px] sm:text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
                 >
                   <CalendarRange className="w-3 h-3 text-[#00AEEF] shrink-0" />
                   <span>{days[0]?.dateLabel || weekStart}</span>
@@ -940,9 +940,9 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Corner: Soft Green Share + White ? About */}
-            <div className="flex items-center gap-1 shrink-0">
-              {!showGuide && (
+            {/* Right Corner: Green Share + White About */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {!showGuide ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -957,11 +957,13 @@ export default function App() {
                       ? 'Share PDF'
                       : 'Check missing Mon–Fri slots or Share PDF'
                   }
-                  className="h-8 px-2 sm:px-2.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                  className="h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Share2 className="w-3 h-3 shrink-0" />
                   <span>Share</span>
                 </button>
+              ) : (
+                <div className="w-[56px] sm:w-[74px] shrink-0" aria-hidden="true" />
               )}
 
               <button
@@ -969,7 +971,7 @@ export default function App() {
                 onClick={() => setShowGuide((v) => !v)}
                 aria-expanded={showGuide}
                 title={showGuide ? 'Back to Schedule' : 'About & How to Use'}
-                className={`h-8 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   showGuide
                     ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
                     : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
