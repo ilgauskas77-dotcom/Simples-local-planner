@@ -41,7 +41,7 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               Simples — Weekly Crew Schedule
             </h1>
             <p className="text-xs sm:text-sm text-[#475569] leading-relaxed">
-              Your entire crew and all 7 days on one screen. Pick a city below, tap or swipe across
+              Your entire crew and all 7 days on one screen. Pick a site below, tap or swipe across
               days, check Mon–Fri gaps, and share a ready-to-send A4 PDF in seconds.
             </p>
           </div>
@@ -76,7 +76,7 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
               Use <strong>Grid</strong> for the 7-day crew table and <strong>Sites</strong> to view
-              crew grouped by city, toggle <strong>+0 / +1 / +2</strong> helpers, or clear a worker
+              crew grouped by site, toggle <strong>+0 / +1 / +2</strong> helpers, or clear a worker
               from a site. On wide screens both stay side by side.
             </p>
           </div>
@@ -120,11 +120,11 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E252B]">
               <MousePointerClick className="w-4 h-4 text-[#00AEEF] shrink-0" />
-              <span>Tap or Swipe Cities</span>
+              <span>Tap or Swipe Sites</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Pick a city in the bottom bar, then tap a cell or swipe across multiple days to fill.
-              Tap the selected city again to deselect it before scrolling.
+              Pick a site in the bottom bar, then tap a cell or swipe across multiple days to fill.
+              Tap the selected site again to deselect it before scrolling.
             </p>
           </div>
 
@@ -134,8 +134,8 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
               <span>Tap Crew Name = Mon–Fri</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              With a city selected, tap any worker&apos;s name on the left to fill all 5 weekdays
-              (Mon–Fri) in one tap—or clear Mon–Fri if already set to that city.
+              With a site selected, tap any worker&apos;s name on the left to fill all 5 weekdays
+              (Mon–Fri) in one tap—or clear Mon–Fri if already set to that site.
             </p>
           </div>
 
@@ -153,11 +153,11 @@ export const HowToUsePage: React.FC<HowToUsePageProps> = ({ onGoToSchedule }) =>
           <div className="p-4 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E252B]">
               <Plus className="w-4 h-4 text-[#0369A1] shrink-0" />
-              <span>+ City &amp; Extra Crew</span>
+              <span>+ Site &amp; Extra Crew</span>
             </div>
             <p className="text-xs text-[#475569] leading-relaxed">
-              Tap <strong>+ City</strong> at the bottom left to add a city,{' '}
-              <strong>press &amp; hold any city</strong> in the bottom bar to remove it, or tap{' '}
+              Tap <strong>+ Site</strong> at the bottom left to add a site,{' '}
+              <strong>press &amp; hold any site</strong> in the bottom bar to remove it, or tap{' '}
               <UserPlus className="w-3.5 h-3.5 inline text-[#0369A1]" /> in <strong>CREW</strong> to
               add extra crew.
             </p>

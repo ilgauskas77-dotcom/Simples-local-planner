@@ -547,7 +547,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
 
   const handleWorkerNameTap = (empId: string, empName: string) => {
     if (!armedCity) {
-      setNotice('Tap a city below first');
+      setNotice('Tap a site below first');
       return;
     }
 
@@ -833,7 +833,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         Math.abs(currentScrollTop - tap.scrollTop) <= 3 &&
         Math.abs(window.scrollY - tap.windowScrollY) <= 3
       ) {
-        setNotice('Tap a city below first');
+        setNotice('Tap a site below first');
       }
       return;
     }
@@ -1004,7 +1004,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
           <div className="p-5 text-center space-y-2.5">
             <div className="text-xs font-bold text-[#1E252B]">No shifts assigned yet</div>
             <p className="text-[11px] text-[#64748B]">
-              Pick a city below and tap or swipe on the grid to fill this week.
+              Pick a site below and tap or swipe on the grid to fill this week.
             </p>
           </div>
         ) : (
@@ -1342,15 +1342,15 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         {/* Thumb City Palette (horizontal carousel — zero vertical expansion) */}
         <div
           onScroll={clearTileHoldTimer}
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x"
+          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar touch-pan-x"
         >
           <button
             type="button"
             onClick={() => setShowCustomCityModal(true)}
-            className="h-9 px-2.5 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#00AEEF] bg-[#F8FAFC] text-xs font-bold text-[#0369A1] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="h-9 px-2 sm:px-2.5 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#00AEEF] bg-[#F8FAFC] text-xs font-bold text-[#0369A1] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>City</span>
+            <span>Site</span>
           </button>
 
           {thumbTiles.map((tile) => {
@@ -1374,7 +1374,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                   selectTile(tile);
                 }}
                 title={isOff ? tile : `Tap to select ${tile} • Hold to delete`}
-                className={`h-9 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors select-none ${
+                className={`h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors select-none ${
                   active
                     ? isOff
                       ? 'bg-rose-700 border-rose-700 text-white shadow-xs'
@@ -1392,7 +1392,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
           <button
             type="button"
             onClick={() => selectTile(ERASER_VALUE)}
-            className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+            className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               isEraser
                 ? 'bg-rose-600 border-rose-600 text-white'
                 : 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
@@ -1406,7 +1406,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
             type="button"
             onClick={() => setShowClearConfirm((v) => !v)}
             title="Clear entire week"
-            className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+            className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               showClearConfirm
                 ? 'bg-rose-600 border-rose-600 text-white'
                 : 'bg-rose-50/70 border-rose-200 text-rose-700 hover:bg-rose-100'
@@ -1434,7 +1434,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               type="text"
               value={customCityDraft}
               onChange={(e) => setCustomCityDraft(e.target.value)}
-              placeholder="City name..."
+              placeholder="Site name..."
               autoFocus
               className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-semibold text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
             />

@@ -104,15 +104,39 @@ function loadDirectories(): SavedDirectories {
   };
 }
 
+const LEGACY_NINE_CITIES = new Set([
+  'london',
+  'birmingham',
+  'manchester',
+  'leeds',
+  'liverpool',
+  'bristol',
+  'sheffield',
+  'newcastle',
+  'nottingham',
+]);
+
+function normalizeActiveLocations(items: string[]): string[] {
+  const cleaned = items.filter(
+    (item) => item.toLowerCase() !== 'yard' && item.toLowerCase() !== 'travelling'
+  );
+  const nonOff = cleaned.filter((item) => item.toLowerCase() !== 'off');
+  if (
+    nonOff.length === LEGACY_NINE_CITIES.size &&
+    nonOff.every((item) => LEGACY_NINE_CITIES.has(item.toLowerCase()))
+  ) {
+    return [...DEFAULT_WEEKLY_LOCATIONS];
+  }
+  return cleaned;
+}
+
 function loadActiveLocations(): string[] {
   try {
     const raw = localStorage.getItem(ACTIVE_LOCATIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as string[];
       if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item) => item.toLowerCase() !== 'yard' && item.toLowerCase() !== 'travelling'
-        );
+        return normalizeActiveLocations(parsed);
       }
     }
   } catch {
@@ -248,11 +272,7 @@ export default function App() {
 
         if (Array.isArray(data.activeLocations)) {
           skipNextLocationsSyncRef.current = true;
-          setActiveLocations(
-            data.activeLocations.filter(
-              (item) => item.toLowerCase() !== 'yard' && item.toLowerCase() !== 'travelling'
-            )
-          );
+          setActiveLocations(normalizeActiveLocations(data.activeLocations));
         }
         if (data.directories) {
           skipNextLocationsSyncRef.current = true;
