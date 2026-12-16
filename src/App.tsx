@@ -6,36 +6,26 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Database,
   HelpCircle,
   LayoutGrid,
   MapPin,
   Share2,
-  Sparkles,
-  Users,
   X,
 } from 'lucide-react';
 import { DispatchStudioView } from './components/DispatchStudioView';
 import { PdfScheduleSheet } from './components/PdfScheduleSheet';
-import {
-  DEFAULT_SAVED_CITIES,
-  DEFAULT_SAVED_JOBS,
-  DEFAULT_SAVED_SITES,
-  DEFAULT_WEEKLY_LOCATIONS,
-} from './data/ukCities';
+import { DEFAULT_WEEKLY_LOCATIONS } from './data/ukCities';
 import { useUndoHistory } from './hooks/useUndoHistory';
 import type { SavedDirectories, SyncStatus, WeekSchedule } from './types/schedule';
 import { fetchWorkspace, saveLocationsRemote, saveScheduleRemote } from './utils/api';
 import { downloadSchedulePdf, shareSchedulePdfFile } from './utils/pdfExport';
 import {
   DEFAULT_WEEK_START,
-  DEFAULT_WEEK_TEMPLATES,
   createEmptyWeekSchedule,
   getMondayOfDate,
   getUnassignedMonFriSummary,
   getWeekDays,
   makeCellKey,
-  migrateLegacyCrewGroups,
   migrateLegacyDemoSchedule,
   shiftWeekStart,
 } from './utils/scheduleUtils';
@@ -101,26 +91,16 @@ function loadDirectories(): SavedDirectories {
         Array.isArray(parsed.jobs) &&
         Array.isArray(parsed.sites)
       ) {
-        return {
-          ...parsed,
-          ...(parsed.crewGroups
-            ? { crewGroups: migrateLegacyCrewGroups(parsed.crewGroups) }
-            : {}),
-          weekTemplates:
-            parsed.weekTemplates && parsed.weekTemplates.length > 0
-              ? parsed.weekTemplates
-              : [...DEFAULT_WEEK_TEMPLATES],
-        };
+        return parsed;
       }
     }
   } catch {
     // Fallback
   }
   return {
-    cities: [...DEFAULT_SAVED_CITIES],
-    jobs: [...DEFAULT_SAVED_JOBS],
-    sites: [...DEFAULT_SAVED_SITES],
-    weekTemplates: [...DEFAULT_WEEK_TEMPLATES],
+    cities: [],
+    jobs: [],
+    sites: [],
   };
 }
 
@@ -129,8 +109,10 @@ function loadActiveLocations(): string[] {
     const raw = localStorage.getItem(ACTIVE_LOCATIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as string[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item) => item.toLowerCase() !== 'yard' && item.toLowerCase() !== 'travelling'
+        );
       }
     }
   } catch {
@@ -148,7 +130,7 @@ export default function App() {
     }
   });
 
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
+  const syncStatusRef = useRef<SyncStatus>('synced');
   const currentAuthorName = 'SPV Demo';
 
   const [weekStart, setWeekStart] = useState<string>(() => {
@@ -167,15 +149,13 @@ export default function App() {
   const skipNextLocationsSyncRef = useRef(true);
   const baseUpdatedAtRef = useRef<string | undefined>(undefined);
 
-  const { canUndo, recordSnapshot, stepUndo, stepRedo, clearHistory } = useUndoHistory();
+  const { recordSnapshot, stepUndo, stepRedo, clearHistory } = useUndoHistory();
 
   const scheduleRef = useRef<WeekSchedule>(schedule);
   scheduleRef.current = schedule;
 
   const [studioSubView, setStudioSubView] = useState<'grid' | 'sites'>('grid');
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showCheckModal, setShowCheckModal] = useState(false);
-  const [showDemoModal, setShowDemoModal] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -227,6 +207,13 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(ACTIVE_WEEK_KEY, weekStart);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [weekStart]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(`${STORAGE_PREFIX}${weekStart}`, JSON.stringify(schedule));
     } catch {
       // Ignore storage errors
@@ -259,19 +246,17 @@ export default function App() {
         const data = await fetchWorkspace(weekStart);
         if (cancelled) return;
 
-        if (data.activeLocations && data.activeLocations.length > 0) {
+        if (Array.isArray(data.activeLocations)) {
           skipNextLocationsSyncRef.current = true;
-          setActiveLocations(data.activeLocations);
+          setActiveLocations(
+            data.activeLocations.filter(
+              (item) => item.toLowerCase() !== 'yard' && item.toLowerCase() !== 'travelling'
+            )
+          );
         }
         if (data.directories) {
           skipNextLocationsSyncRef.current = true;
-          const migratedDirs = data.directories.crewGroups
-            ? {
-                ...data.directories,
-                crewGroups: migrateLegacyCrewGroups(data.directories.crewGroups),
-              }
-            : data.directories;
-          setDirectories(migratedDirs);
+          setDirectories(data.directories);
         }
         if (data.schedule) {
           skipNextScheduleSyncRef.current = true;
@@ -296,10 +281,10 @@ export default function App() {
           baseUpdatedAtRef.current = undefined;
           setSchedule(loadWeekSchedule(weekStart, currentAuthorName));
         }
-        setSyncStatus('synced');
+        syncStatusRef.current = 'synced';
       } catch {
         if (cancelled) return;
-        setSyncStatus('offline');
+        syncStatusRef.current = 'offline';
       }
     };
 
@@ -317,7 +302,7 @@ export default function App() {
       return;
     }
 
-    setSyncStatus('saving');
+    syncStatusRef.current = 'saving';
     const snapshotToSave = schedule;
 
     const timer = window.setTimeout(() => {
@@ -331,14 +316,8 @@ export default function App() {
           if (res.merged && res.schedule) {
             skipNextScheduleSyncRef.current = true;
             setSchedule(res.schedule);
-            setSyncStatus('merged');
-            window.setTimeout(
-              () => setSyncStatus((prev) => (prev === 'merged' ? 'synced' : prev)),
-              3500
-            );
-          } else {
-            setSyncStatus('synced');
           }
+          syncStatusRef.current = 'synced';
 
           try {
             const rawPending = localStorage.getItem(PENDING_SYNC_KEY);
@@ -354,7 +333,7 @@ export default function App() {
           }
         })
         .catch(() => {
-          setSyncStatus('offline');
+          syncStatusRef.current = 'offline';
           try {
             const rawPending = localStorage.getItem(PENDING_SYNC_KEY);
             const queue = rawPending
@@ -382,7 +361,7 @@ export default function App() {
         const entries = Object.entries(queue);
         if (entries.length === 0) return;
 
-        setSyncStatus('saving');
+        syncStatusRef.current = 'saving';
         for (const [wk, sched] of entries) {
           const res = await saveScheduleRemote(sched, {
             baseUpdatedAt: sched.updatedAt,
@@ -397,9 +376,9 @@ export default function App() {
           }
         }
         localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(queue));
-        setSyncStatus('synced');
+        syncStatusRef.current = 'synced';
       } catch {
-        setSyncStatus('offline');
+        syncStatusRef.current = 'offline';
       }
     };
 
@@ -414,7 +393,7 @@ export default function App() {
     const checkRemoteUpdates = async () => {
       if (
         document.visibilityState === 'hidden' ||
-        syncStatus !== 'synced' ||
+        syncStatusRef.current !== 'synced' ||
         !navigator.onLine
       ) {
         return;
@@ -433,11 +412,6 @@ export default function App() {
             cellAuthors: data.schedule.cellAuthors || {},
             cellUpdatedAt: data.schedule.cellUpdatedAt || {},
           });
-          setSyncStatus('merged');
-          window.setTimeout(
-            () => setSyncStatus((p) => (p === 'merged' ? 'synced' : p)),
-            3000
-          );
         }
       } catch {
         // Ignore silent background poll error
@@ -455,7 +429,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(interval);
     };
-  }, [crewViewToken, weekStart, syncStatus]);
+  }, [crewViewToken, weekStart]);
 
   // Debounced auto-save active locations & saved directories
   useEffect(() => {
@@ -480,7 +454,6 @@ export default function App() {
     clearHistory();
     setWeekStart(nextStart);
     setSchedule(loadWeekSchedule(nextStart, currentAuthorName));
-    setShowClearConfirm(false);
     setShowCheckModal(false);
     resetBrowserZoom(false);
   };
@@ -567,45 +540,22 @@ export default function App() {
     [recordSnapshot]
   );
 
-  const handleClearWeek = () => {
-    recordSnapshot(scheduleRef.current);
-    setSchedule((prev) => ({
-      ...prev,
-      cells: {},
-      cellAuthors: {},
-      cellUpdatedAt: {},
-    }));
-    setShowClearConfirm(false);
-    resetBrowserZoom(false);
-    showToast('Week cleared.');
-  };
-
-  const handleClearWeekends = () => {
-    recordSnapshot(scheduleRef.current);
-    const weekendKeys = new Set(days.slice(5, 7).map((d) => d.key));
-    setSchedule((prev) => {
-      const nextCells = { ...prev.cells };
-      const nextAuthors = { ...(prev.cellAuthors || {}) };
-      const nextUpdatedAt = { ...(prev.cellUpdatedAt || {}) };
-      for (const emp of prev.employees) {
-        for (const dayKey of weekendKeys) {
-          const k = makeCellKey(emp.id, dayKey);
-          delete nextCells[k];
-          delete nextAuthors[k];
-          delete nextUpdatedAt[k];
-        }
-      }
-      return {
+  const handleRenameEmployee = useCallback(
+    (id: string, nextName: string) => {
+      const cleaned = nextName.trim().toUpperCase();
+      if (!cleaned) return;
+      const current = scheduleRef.current.employees.find((e) => e.id === id);
+      if (!current || current.name === cleaned) return;
+      recordSnapshot(scheduleRef.current);
+      setSchedule((prev) => ({
         ...prev,
-        cells: nextCells,
-        cellAuthors: nextAuthors,
-        cellUpdatedAt: nextUpdatedAt,
-      };
-    });
-    setShowClearConfirm(false);
-    resetBrowserZoom(false);
-    showToast('Sat–Sun shifts cleared.');
-  };
+        employees: prev.employees.map((e) =>
+          e.id === id ? { ...e, name: cleaned } : e
+        ),
+      }));
+    },
+    [recordSnapshot]
+  );
 
   const handleAddActiveLocation = useCallback((value: string) => {
     const cleaned = value.trim();
@@ -627,6 +577,16 @@ export default function App() {
         cities: [cleaned, ...prev.cities],
       };
     });
+  }, []);
+
+  const handleRemoveActiveLocation = useCallback((value: string) => {
+    const targetLow = value.trim().toLowerCase();
+    if (!targetLow) return;
+    setActiveLocations((prev) => prev.filter((item) => item.trim().toLowerCase() !== targetLow));
+    setDirectories((prev) => ({
+      ...prev,
+      cities: prev.cities.filter((c) => c.trim().toLowerCase() !== targetLow),
+    }));
   }, []);
 
   const handleDispatchBatchAssign = useCallback(
@@ -830,16 +790,15 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!showCheckModal && !showDemoModal) return;
+    if (!showCheckModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowCheckModal(false);
-        setShowDemoModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCheckModal, showDemoModal]);
+  }, [showCheckModal]);
 
   if (crewViewToken) {
     return (
@@ -880,51 +839,42 @@ export default function App() {
             : 'flex-1 px-2 sm:px-4 ios-main-safe-top pb-6'
         }
       >
-        {/* Single-Row Top Bar: Simples + Grid/Sites (left), Week Commencing (center), ? About (right) */}
+        {/* Single-Row Top Bar: Grid/Sites (left), Week Commencing (center), Green PDF + White About (right) */}
         <header className="print-hide shrink-0 w-full mx-auto mb-1.5 max-w-[1260px]">
           <div className="flex items-center justify-between gap-1 sm:gap-2">
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowDemoModal((v) => !v)}
-                aria-expanded={showDemoModal}
-                title="About this demo version"
-                className={`w-[58px] sm:w-[76px] h-8 px-1.5 rounded-lg text-white text-[10.5px] sm:text-[11px] font-extrabold tracking-tight inline-flex items-center justify-center whitespace-nowrap shrink-0 transition-colors ${
-                  showDemoModal
-                    ? 'bg-[#00AEEF]'
-                    : 'bg-[#343E46] hover:bg-[#47535D]'
-                }`}
-              >
-                <span>Simples</span>
-              </button>
-
-              {!showGuide && (
-                <div className="lg:hidden grid grid-cols-2 items-center p-0.5 rounded-lg bg-white border border-[#DCE2E8] shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubView('grid')}
-                    className={`w-[54px] sm:w-[72px] h-7 px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
-                      studioSubView === 'grid'
-                        ? 'bg-[#00AEEF] text-white'
-                        : 'text-[#64748B] hover:text-[#1E252B]'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3 h-3 shrink-0" />
-                    <span>Grid</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubView('sites')}
-                    className={`w-[54px] sm:w-[72px] h-7 px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
-                      studioSubView === 'sites'
-                        ? 'bg-[#00AEEF] text-white'
-                        : 'text-[#64748B] hover:text-[#1E252B]'
-                    }`}
-                  >
-                    <MapPin className="w-3 h-3 shrink-0" />
-                    <span>Sites</span>
-                  </button>
-                </div>
+            <div className="flex items-center shrink-0">
+              {!showGuide ? (
+                <>
+                  <div className="lg:hidden grid grid-cols-2 items-center h-8 p-0.5 rounded-lg bg-white border border-[#DCE2E8] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setStudioSubView('grid')}
+                      className={`w-[50px] sm:w-[68px] h-full px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                        studioSubView === 'grid'
+                          ? 'bg-[#00AEEF] text-white'
+                          : 'text-[#64748B] hover:text-[#1E252B]'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3 h-3 shrink-0" />
+                      <span>Grid</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudioSubView('sites')}
+                      className={`w-[50px] sm:w-[68px] h-full px-1 rounded-md text-[10.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                        studioSubView === 'sites'
+                          ? 'bg-[#00AEEF] text-white'
+                          : 'text-[#64748B] hover:text-[#1E252B]'
+                      }`}
+                    >
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span>Sites</span>
+                    </button>
+                  </div>
+                  <div className="hidden lg:block w-[136px] shrink-0" aria-hidden="true" />
+                </>
+              ) : (
+                <div className="w-[104px] sm:w-[136px] shrink-0" aria-hidden="true" />
               )}
             </div>
 
@@ -970,14 +920,36 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Corner: ? About */}
-            <div className="shrink-0">
+            {/* Right Corner: Soft Green Share + White ? About */}
+            <div className="flex items-center gap-1 shrink-0">
+              {!showGuide && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isWeekComplete) {
+                      void handleExportPdf();
+                    } else {
+                      setShowCheckModal(true);
+                    }
+                  }}
+                  title={
+                    isWeekComplete
+                      ? 'Share PDF'
+                      : 'Check missing Mon–Fri slots or Share PDF'
+                  }
+                  className="h-8 px-2 sm:px-2.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Share2 className="w-3 h-3 shrink-0" />
+                  <span>Share</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowGuide((v) => !v)}
                 aria-expanded={showGuide}
                 title={showGuide ? 'Back to Schedule' : 'About & How to Use'}
-                className={`w-[58px] sm:w-[76px] h-8 px-1.5 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-8 px-2 sm:px-3 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   showGuide
                     ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
                     : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
@@ -1027,25 +999,18 @@ export default function App() {
                 schedule={schedule}
                 days={days}
                 activeLocations={activeLocations}
-                directories={directories}
-                isWeekComplete={isWeekComplete}
-                canUndo={canUndo}
-                onUndo={handleUndo}
-                showClearConfirm={showClearConfirm}
-                onToggleClearConfirm={() => setShowClearConfirm((v) => !v)}
-                onCloseClearConfirm={() => setShowClearConfirm(false)}
-                onClearWeekends={handleClearWeekends}
-                onClearWeek={handleClearWeek}
-                onSharePdf={() => void handleExportPdf()}
-                onOpenCheckModal={() => setShowCheckModal(true)}
+                siteDetails={directories.siteDetails}
+                monFriSummary={monFriSummary}
                 onBatchAssign={handleDispatchBatchAssign}
                 onBatchClear={handleDispatchBatchClear}
                 onToggleWorkerSiteDay={handleDispatchToggleSiteDay}
                 onSetWorkerSiteHelpers={handleDispatchSetSiteHelpers}
                 onClearWorkerFromSite={handleDispatchClearWorkerFromSite}
                 onAddEmployee={handleAddEmployee}
+                onRenameEmployee={handleRenameEmployee}
                 onRemoveExtraEmployee={handleRemoveEmployee}
                 onAddActiveLocation={handleAddActiveLocation}
+                onRemoveActiveLocation={handleRemoveActiveLocation}
                 studioSubView={studioSubView}
               />
             </div>
@@ -1180,99 +1145,7 @@ export default function App() {
                 className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Share PDF Anyway</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Simples Demo & Production Overview Modal */}
-      {showDemoModal && (
-        <div
-          className="print-hide fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-4"
-          onClick={() => setShowDemoModal(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="simples-demo-title"
-        >
-          <div
-            className="w-full max-w-[420px] bg-white rounded-2xl border border-[#DCE2E8] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="px-4 py-3 border-b border-[#EEF1F5] flex items-center justify-between gap-2 bg-[#F8FAFC]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-sky-100 text-[#0369A1] flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h2
-                    id="simples-demo-title"
-                    className="text-sm font-extrabold text-[#1E252B] truncate"
-                  >
-                    Simples · Demo Version
-                  </h2>
-                  <p className="text-[11px] text-[#64748B]">
-                    Weekly crew locations sandbox
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowDemoModal(false)}
-                aria-label="Close info dialog"
-                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#1E252B] hover:bg-slate-200/60"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Body */}
-            <div className="p-4 space-y-3 text-xs leading-relaxed text-[#475569]">
-              <div className="p-3 rounded-xl border border-sky-200 bg-sky-50/60 space-y-1">
-                <div className="font-extrabold text-[#0369A1] flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Try &amp; Practice Freely</span>
-                </div>
-                <p>
-                  Welcome to the interactive <strong>demo version</strong> of Simples. Feel free to
-                  test assigning crews, swiping across days, checking Mon–Fri coverage, switching to
-                  Sites, and exporting A4 PDF schedules.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl border border-[#DCE2E8] bg-[#F8FAFC] space-y-1.5">
-                <div className="font-extrabold text-[#1E252B] flex items-center gap-1.5">
-                  <Database className="w-3.5 h-3.5 text-[#00AEEF] shrink-0" />
-                  <span>Full Live Version</span>
-                </div>
-                <p>
-                  In the full production release, dedicated{' '}
-                  <span className="font-semibold text-[#1E252B]">team accounts</span> and a{' '}
-                  <span className="font-semibold text-[#1E252B]">shared central database</span> keep
-                  all planners and crew views synced in real time across phones and desktops.
-                </p>
-                <div className="pt-1 flex items-center gap-3 text-[11px] font-semibold text-[#64748B]">
-                  <span className="inline-flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5 text-[#0369A1]" />
-                    User accounts
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Database className="w-3.5 h-3.5 text-[#0369A1]" />
-                    Shared database
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="px-4 py-3 border-t border-[#EEF1F5] bg-[#F8FAFC]">
-              <button
-                type="button"
-                onClick={() => setShowDemoModal(false)}
-                className="h-10 w-full rounded-xl bg-[#343E46] hover:bg-[#2A333A] text-white text-xs font-bold transition-colors"
-              >
-                Start Practicing
+                <span>Share PDF</span>
               </button>
             </div>
           </div>

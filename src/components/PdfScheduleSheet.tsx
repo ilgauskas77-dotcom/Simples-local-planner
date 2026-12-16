@@ -13,7 +13,7 @@ interface PdfScheduleSheetProps {
   days: DayColumn[];
 }
 
-export const PdfScheduleSheet: React.FC<PdfScheduleSheetProps> = ({ schedule, days }) => {
+export const PdfScheduleSheet: React.FC<PdfScheduleSheetProps> = React.memo(({ schedule, days }) => {
   return (
     <div className="print-sheet-wrapper w-full bg-white border border-[#DCE2E8] overflow-hidden">
       <div className="h-[4px] w-full bg-[#00AEEF]" />
@@ -147,4 +147,4 @@ export const PdfScheduleSheet: React.FC<PdfScheduleSheetProps> = ({ schedule, da
       </div>
     </div>
   );
-};
+});

@@ -2,59 +2,56 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content" />
-    <title>SPV Crew Locations</title>
-    <meta name="description" content="Password-free weekly crew locations scheduler with a one-screen studio grid and classic paper schedule, drag-and-drop copy, WhatsApp summary, and A4 PDF export." />
-    <link rel="canonical" href="https://post.ilgo.fun/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual" />
+    <title>Simples — Weekly Crew Schedule</title>
+    <meta name="description" content="Fast weekly crew locations scheduler with one-screen swipe grid, active sites overview, WhatsApp summary, and A4 PDF sharing." />
 
     <!-- Web App Manifest & Theme -->
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#343E46" />
-    <meta name="application-name" content="SPV Crew Locations" />
+    <link rel="manifest" href="/manifest.webmanifest?v=4" />
+    <meta name="theme-color" content="#222B33" />
+    <meta name="application-name" content="Simples" />
     <meta name="mobile-web-app-capable" content="yes" />
 
     <!-- Desktop & Bookmark Favicons -->
-    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=3" />
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=3" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3" />
-    <link rel="shortcut icon" href="/favicon.ico?v=3" />
-    <link rel="mask-icon" href="/safari-pinned-tab.svg?v=3" color="#00AEEF" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=4" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=4" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=4" />
+    <link rel="shortcut icon" href="/favicon.ico?v=4" />
+    <link rel="mask-icon" href="/safari-pinned-tab.svg?v=4" color="#00AEEF" />
 
     <!-- Windows Desktop Tile -->
-    <meta name="msapplication-TileColor" content="#343E46" />
-    <meta name="msapplication-TileImage" content="/mstile-150x150.png?v=3" />
+    <meta name="msapplication-TileColor" content="#222B33" />
+    <meta name="msapplication-TileImage" content="/mstile-150x150.png?v=4" />
     <meta name="msapplication-config" content="/browserconfig.xml" />
 
     <!-- iPhone & iPad Home Screen / Bookmark Icons (Opaque PNGs) -->
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3" />
-    <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png?v=3" />
-    <link rel="apple-touch-icon" sizes="167x167" href="/apple-touch-icon-167x167.png?v=3" />
-    <link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152x152.png?v=3" />
-    <link rel="apple-touch-icon" sizes="120x120" href="/apple-touch-icon-120x120.png?v=3" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=4" />
+    <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png?v=4" />
+    <link rel="apple-touch-icon" sizes="167x167" href="/apple-touch-icon-167x167.png?v=4" />
+    <link rel="apple-touch-icon" sizes="152x152" href="/apple-touch-icon-152x152.png?v=4" />
+    <link rel="apple-touch-icon" sizes="120x120" href="/apple-touch-icon-120x120.png?v=4" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="SPV Crew" />
+    <meta name="apple-mobile-web-app-title" content="Simples" />
 
     <!-- OpenGraph Social Card (WhatsApp, iMessage, Facebook, Slack) -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://post.ilgo.fun/" />
-    <meta property="og:site_name" content="SPV Crew Locations" />
-    <meta property="og:title" content="SPV Crew Locations — Weekly Crew Scheduler" />
-    <meta property="og:description" content="Fast weekly crew locations scheduler with one-screen swipe painting, direct paper editing, drag-and-drop copy, WhatsApp summary, and A4 PDF export." />
-    <meta property="og:image" content="https://post.ilgo.fun/og-image.jpg" />
-    <meta property="og:image:secure_url" content="https://post.ilgo.fun/og-image.jpg" />
+    <meta property="og:site_name" content="Simples" />
+    <meta property="og:title" content="Simples — Weekly Crew Schedule" />
+    <meta property="og:description" content="Fast weekly crew locations scheduler with one-screen swipe grid, active sites overview, WhatsApp summary, and A4 PDF sharing." />
+    <meta property="og:image" content="/og-image.jpg?v=4" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="SPV Crew Locations weekly schedule preview" />
+    <meta property="og:image:alt" content="Simples weekly crew schedule preview" />
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="SPV Crew Locations — Weekly Crew Scheduler" />
-    <meta name="twitter:description" content="Fast weekly crew locations scheduler with one-screen swipe painting, direct paper editing, drag-and-drop copy, WhatsApp summary, and A4 PDF export." />
-    <meta name="twitter:image" content="https://post.ilgo.fun/og-image.jpg" />
+    <meta name="twitter:title" content="Simples — Weekly Crew Schedule" />
+    <meta name="twitter:description" content="Fast weekly crew locations scheduler with one-screen swipe grid, active sites overview, WhatsApp summary, and A4 PDF sharing." />
+    <meta name="twitter:image" content="/og-image.jpg?v=4" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -64,11 +61,10 @@
       {
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": "SPV Crew Locations",
-        "url": "https://post.ilgo.fun/",
+        "name": "Simples",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "All",
-        "description": "Desktop and mobile weekly crew locations scheduler with one-screen swipe grid, direct paper entry, WhatsApp export, and A4 PDF printing.",
+        "description": "Mobile and desktop weekly crew locations scheduler with one-screen swipe grid, WhatsApp export, and A4 PDF sharing.",
         "offers": {
           "@type": "Offer",
           "price": "0",

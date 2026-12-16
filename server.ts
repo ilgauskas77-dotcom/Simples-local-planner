@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   createReadOnlyShareToken,
@@ -500,6 +501,7 @@ async function startServer() {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(
       express.static(distDir, {
+        index: false,
         maxAge: '1y',
         immutable: true,
         setHeaders: (res, filePath) => {
@@ -509,9 +511,24 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf8')
+      : null;
+    app.get('*', (req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
+      const host = req.get('x-forwarded-host') || req.get('host');
+      const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+      const origin = (process.env.APP_URL || (host ? `${proto}://${host}` : '')).replace(/\/$/, '');
+      if (origin && cachedIndexHtml) {
+        const html = cachedIndexHtml.replace(
+          /content="\/og-image\.jpg\?v=4"/g,
+          `content="${origin}/og-image.jpg?v=4"`
+        );
+        res.type('html').send(html);
+        return;
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 

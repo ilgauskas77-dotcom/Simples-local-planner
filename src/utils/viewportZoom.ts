@@ -9,7 +9,7 @@ interface ViewportSnapshot {
 }
 
 const LOCKED_VIEWPORT_CONTENT =
-  'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content';
+  'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual';
 
 /**
  * Blocks Safari WebKit pinch gestures (gesturestart/change/end) and desktop Ctrl+wheel zoom
@@ -32,10 +32,6 @@ export function lockPinchZoomGestures(): () => void {
 
   const preventCtrlWheel = (e: WheelEvent) => {
     if (e.ctrlKey) {
-      const target = e.target;
-      if (target instanceof Element && target.closest('.zoom-sheet-viewport')) {
-        return;
-      }
       e.preventDefault();
     }
   };
@@ -54,8 +50,7 @@ export function lockPinchZoomGestures(): () => void {
 }
 
 /**
- * Ensures the viewport meta stays locked to 1.0, resets native browser pinch zoom if active,
- * and resets horizontal / vertical sheet scroll positions back to origin.
+ * Ensures the viewport meta stays locked to 1.0 and resets horizontal/vertical scroll positions if needed.
  */
 export function resetBrowserZoom(resetSheetScroll = false): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -64,7 +59,6 @@ export function resetBrowserZoom(resetSheetScroll = false): void {
   if (meta) {
     const vvScale = window.visualViewport?.scale ?? 1;
     if (vvScale > 1.02) {
-      // Temporarily toggle viewport content so iOS Safari / Chrome immediately snaps native pinch back to 1.0
       meta.setAttribute(
         'content',
         'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.01, user-scalable=no, viewport-fit=cover'
@@ -79,21 +73,6 @@ export function resetBrowserZoom(resetSheetScroll = false): void {
 
   if (resetSheetScroll) {
     window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
-
-    const zoomViewports = document.querySelectorAll('.zoom-sheet-viewport');
-    zoomViewports.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        el.scrollTo({ left: 0, top: 0, behavior: 'auto' });
-      }
-    });
-
-    const scrollContainers = document.querySelectorAll('.sheet-scroll');
-    scrollContainers.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        el.scrollLeft = 0;
-        el.scrollTop = 0;
-      }
-    });
   } else if (window.scrollX !== 0) {
     window.scrollTo({ left: 0, top: window.scrollY, behavior: 'auto' });
   }

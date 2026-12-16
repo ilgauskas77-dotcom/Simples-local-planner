@@ -100,15 +100,6 @@ export function saveLocationsRemote(payload: {
   });
 }
 
-export function createCrewShareLink(
-  weekStart: string
-): Promise<{ token: string; weekStart: string; expiresAt: string }> {
-  return requestJson('/api/share-link', {
-    method: 'POST',
-    body: { weekStart },
-  });
-}
-
 export function fetchPublicSchedule(shareToken: string): Promise<PublicSchedulePayload> {
   return requestJson(`/api/public/schedule/${encodeURIComponent(shareToken)}`);
 }

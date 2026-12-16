@@ -1,4 +1,4 @@
-const CACHE_NAME = 'crew-locations-v5';
+const CACHE_NAME = 'simples-v6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

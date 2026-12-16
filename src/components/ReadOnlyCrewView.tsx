@@ -82,13 +82,13 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
         <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/apple-touch-icon.png?v=2"
-              alt="SPV Crew Locations"
-              className="w-9 h-9 rounded-lg border border-white/15 bg-white shrink-0"
+              src="/apple-touch-icon.png?v=4"
+              alt="Simples"
+              className="w-9 h-9 rounded-lg border border-white/15 bg-[#222B33] shrink-0"
             />
             <div className="min-w-0">
               <div className="text-sm font-extrabold truncate uppercase tracking-tight">
-                SPV Crew Locations · Read-Only
+                Simples · Read-Only
               </div>
               <div className="text-[11px] text-[#7DD3FC] font-semibold truncate">
                 {data

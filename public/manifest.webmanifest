@@ -1,42 +1,42 @@
 {
   "id": "/",
-  "name": "SPV Crew Locations",
-  "short_name": "SPV Crew",
-  "description": "Weekly crew locations scheduler with one-screen studio grid and paper sheet export.",
+  "name": "Simples — Weekly Crew Schedule",
+  "short_name": "Simples",
+  "description": "Fast weekly crew locations scheduler with one-screen swipe grid, site summary, and PDF share.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#343E46",
+  "theme_color": "#222B33",
   "background_color": "#EEF1F5",
   "categories": ["business", "productivity"],
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "/pwa-192x192.png?v=4",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/pwa-512x512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-192x192.png",
+      "src": "/pwa-maskable-192x192.png?v=4",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/pwa-maskable-512x512.png",
+      "src": "/pwa-maskable-512x512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icon.svg",
+      "src": "/icon.svg?v=4",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

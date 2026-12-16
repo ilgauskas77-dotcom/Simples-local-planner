@@ -4,40 +4,33 @@ import {
   Eraser,
   MapPin,
   Plus,
-  Share2,
   Trash2,
-  Undo2,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { DayColumn, SavedDirectories, WeekSchedule } from '../types/schedule';
+import type {
+  DayColumn,
+  SiteDetail,
+  WeekSchedule,
+} from '../types/schedule';
 import {
   calculateDayHeadcount,
   getActiveCitiesFromCells,
   getCellToneClass,
   getCrewScheduleAlerts,
-  getUnassignedMonFriSummary,
   lookupSiteDetail,
   makeCellKey,
   parseCellPersonCount,
+  type UnassignedMonFriSummary,
 } from '../utils/scheduleUtils';
-import { resetBrowserZoom } from '../utils/viewportZoom';
+import { resetBrowserZoom, useVisualViewport } from '../utils/viewportZoom';
 
 interface DispatchStudioViewProps {
   schedule: WeekSchedule;
   days: DayColumn[];
   activeLocations: string[];
-  directories: SavedDirectories;
-  isWeekComplete: boolean;
-  canUndo: boolean;
-  onUndo: () => void;
-  showClearConfirm: boolean;
-  onToggleClearConfirm: () => void;
-  onCloseClearConfirm: () => void;
-  onClearWeekends: () => void;
-  onClearWeek: () => void;
-  onSharePdf: () => void;
-  onOpenCheckModal: () => void;
+  siteDetails?: Record<string, SiteDetail>;
+  monFriSummary: UnassignedMonFriSummary;
   onBatchAssign: (params: {
     employeeIds: string[];
     dayKeys: string[];
@@ -58,16 +51,17 @@ interface DispatchStudioViewProps {
   ) => void;
   onClearWorkerFromSite: (employeeId: string, dayKeys: string[]) => void;
   onAddEmployee: (name: string) => void;
+  onRenameEmployee: (id: string, nextName: string) => void;
   onRemoveExtraEmployee: (id: string) => void;
   onAddActiveLocation: (loc: string) => void;
+  onRemoveActiveLocation: (loc: string) => void;
   studioSubView: 'grid' | 'sites';
 }
 
-type PaintSpan = '1d' | 'mon-fri' | 'sat-sun';
-
-const STATUS_TILES = ['OFF', 'HOLIDAY', 'Yard', 'Travelling'] as const;
+const STATUS_TILES = ['OFF', 'HOLIDAY'] as const;
 const NON_WORK_KEYS = new Set(['OFF', 'HOLIDAY', 'SICK', 'LEAVE']);
 const ERASER_VALUE = '__ERASER__';
+const HIDDEN_BOTTOM_TILES_KEY = 'spv_hidden_bottom_tiles_v1';
 
 const MICRO_CITY_MAP: Record<string, string> = {
   birmingham: "B'ham",
@@ -116,38 +110,45 @@ function formatMicroLabel(rawVal: string): { label: string; helpers: number } {
   return { label: clean.slice(0, 4), helpers };
 }
 
-export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
+export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(({
   schedule,
   days,
   activeLocations,
-  directories,
-  isWeekComplete,
-  canUndo,
-  onUndo,
-  showClearConfirm,
-  onToggleClearConfirm,
-  onCloseClearConfirm,
-  onClearWeekends,
-  onClearWeek,
-  onSharePdf,
-  onOpenCheckModal,
+  siteDetails,
+  monFriSummary,
   onBatchAssign,
   onBatchClear,
   onToggleWorkerSiteDay,
   onSetWorkerSiteHelpers,
   onClearWorkerFromSite,
   onAddEmployee,
+  onRenameEmployee,
   onRemoveExtraEmployee,
   onAddActiveLocation,
+  onRemoveActiveLocation,
   studioSubView,
 }) => {
+  const viewport = useVisualViewport();
   const [armedCity, setArmedCity] = useState<string>('');
-  const [paintSpan, setPaintSpan] = useState<PaintSpan>('1d');
+  const [hiddenBottomTiles, setHiddenBottomTiles] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(HIDDEN_BOTTOM_TILES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as string[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return ['yard', 'travelling'];
+  });
 
   const [showCustomCityModal, setShowCustomCityModal] = useState(false);
   const [customCityDraft, setCustomCityDraft] = useState('');
   const [showAddCrewModal, setShowAddCrewModal] = useState(false);
   const [newCrewDraft, setNewCrewDraft] = useState('');
+  const [editingCrew, setEditingCrew] = useState<{ id: string; name: string } | null>(null);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [pendingConflict, setPendingConflict] = useState<{
@@ -175,8 +176,36 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     scrollTop: number;
     windowScrollY: number;
   } | null>(null);
+  const cellHoldTimerRef = useRef<number | null>(null);
+  const cellHoldTargetRef = useRef<{
+    rowIndex: number;
+    colIndex: number;
+    x: number;
+    y: number;
+    scrollTop: number;
+    windowScrollY: number;
+  } | null>(null);
+  const nameHoldTimerRef = useRef<number | null>(null);
+  const nameHoldStartRef = useRef<{
+    x: number;
+    y: number;
+    scrollTop: number;
+    windowScrollY: number;
+  } | null>(null);
+  const suppressNextNameClickRef = useRef(false);
+  const tileHoldTimerRef = useRef<number | null>(null);
+  const tileHoldStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextTileClickRef = useRef(false);
   const strokeCoordsRef = useRef<Array<{ rowIndex: number; colIndex: number }>>([]);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HIDDEN_BOTTOM_TILES_KEY, JSON.stringify(hiddenBottomTiles));
+    } catch {
+      // Ignore storage error
+    }
+  }, [hiddenBottomTiles]);
 
   useEffect(() => {
     if (!notice) return;
@@ -184,10 +213,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const monFriSummary = useMemo(
-    () => getUnassignedMonFriSummary(schedule, days),
-    [schedule, days]
-  );
   const crewAlerts = useMemo(() => getCrewScheduleAlerts(schedule, days), [schedule, days]);
   const alertSet = useMemo(() => new Set(crewAlerts.map((a) => a.employeeId)), [crewAlerts]);
   const activeCities = useMemo(() => getActiveCitiesFromCells(schedule.cells), [schedule.cells]);
@@ -203,22 +228,24 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   );
 
   const thumbTiles = useMemo(() => {
+    const hiddenSet = new Set(hiddenBottomTiles.map((t) => t.toLowerCase()));
     const seen = new Set<string>();
     const list: string[] = [];
-    const push = (val: string) => {
+    const push = (val: string, allowHidden = false) => {
       const clean = stripHelperSuffix(val);
       if (!clean) return;
       const low = clean.toLowerCase();
+      if (!allowHidden && hiddenSet.has(low)) return;
       if (seen.has(low)) return;
       seen.add(low);
       list.push(clean);
     };
-    activeLocations.forEach(push);
-    activeCities.forEach(push);
-    STATUS_TILES.forEach(push);
+    activeLocations.forEach((loc) => push(loc));
+    activeCities.forEach((city) => push(city));
+    STATUS_TILES.forEach((status) => push(status, true));
     if (armedCity && armedCity !== ERASER_VALUE) push(armedCity);
     return list;
-  }, [activeCities, activeLocations, armedCity]);
+  }, [activeCities, activeLocations, armedCity, hiddenBottomTiles]);
 
   // Grouped Site Breakdown for "Sites" sub-view & Desktop right pane
   const siteGroups = useMemo(() => {
@@ -293,6 +320,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
 
   const selectTile = (tile: string) => {
     setPendingConflict(null);
+    setShowClearConfirm(false);
     if (tile === ERASER_VALUE) {
       setArmedCity((prev) => (prev === ERASER_VALUE ? '' : ERASER_VALUE));
       return;
@@ -390,7 +418,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     (coords: Array<{ rowIndex: number; colIndex: number }>) => {
       if (!armedCity || coords.length === 0) return;
 
-      // Single tap -> apply paintSpan (1d, mon-fri, or sat-sun)
+      // Single tap -> 1-day toggle/erase
       if (coords.length === 1) {
         const { rowIndex, colIndex } = coords[0];
         const emp = schedule.employees[rowIndex];
@@ -398,64 +426,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         if (!emp || !day) return;
 
         if (isEraser) {
-          if (paintSpan === 'mon-fri') {
-            onBatchClear({
-              employeeIds: [emp.id],
-              dayKeys: days.slice(0, 5).map((d) => d.key),
-            });
-          } else if (paintSpan === 'sat-sun') {
-            onBatchClear({
-              employeeIds: [emp.id],
-              dayKeys: days.slice(5, 7).map((d) => d.key),
-            });
-          } else {
-            const k = makeCellKey(emp.id, day.key);
-            if ((schedule.cells[k] || '').trim()) {
-              onClearWorkerFromSite(emp.id, [day.key]);
-            }
+          const k = makeCellKey(emp.id, day.key);
+          if ((schedule.cells[k] || '').trim()) {
+            onClearWorkerFromSite(emp.id, [day.key]);
           }
           return;
         }
 
-        if (paintSpan === 'mon-fri') {
-          const monFriDays = days.slice(0, 5);
-          // Toggle off if all 5 already match armedValue
-          const allMatch = monFriDays.every(
-            (d) =>
-              (schedule.cells[makeCellKey(emp.id, d.key)] || '').trim().toLowerCase() ===
-              armedValue.toLowerCase()
-          );
-          if (allMatch) {
-            onBatchClear({ employeeIds: [emp.id], dayKeys: monFriDays.map((d) => d.key) });
-            setNotice(`Cleared ${emp.name} Mon–Fri`);
-            return;
-          }
-          applyPairsToSchedule(
-            monFriDays.map((d) => ({ employeeId: emp.id, dayKey: d.key })),
-            true
-          );
-          return;
-        }
-
-        if (paintSpan === 'sat-sun') {
-          const satSunDays = days.slice(5, 7);
-          const allMatch = satSunDays.every(
-            (d) =>
-              (schedule.cells[makeCellKey(emp.id, d.key)] || '').trim().toLowerCase() ===
-              armedValue.toLowerCase()
-          );
-          if (allMatch) {
-            onBatchClear({ employeeIds: [emp.id], dayKeys: satSunDays.map((d) => d.key) });
-            return;
-          }
-          applyPairsToSchedule(
-            satSunDays.map((d) => ({ employeeId: emp.id, dayKey: d.key })),
-            true
-          );
-          return;
-        }
-
-        // Single 1-day tap
         applyPairsToSchedule([{ employeeId: emp.id, dayKey: day.key }], false);
         return;
       }
@@ -563,7 +540,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
       onBatchAssign,
       onBatchClear,
       onClearWorkerFromSite,
-      paintSpan,
       schedule.cells,
       schedule.employees,
     ]
@@ -601,19 +577,128 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     );
   };
 
+  const clearCellHoldTimer = useCallback(() => {
+    if (cellHoldTimerRef.current !== null) {
+      window.clearTimeout(cellHoldTimerRef.current);
+      cellHoldTimerRef.current = null;
+    }
+    cellHoldTargetRef.current = null;
+  }, []);
+
+  const clearNameHoldTimer = useCallback(() => {
+    if (nameHoldTimerRef.current !== null) {
+      window.clearTimeout(nameHoldTimerRef.current);
+      nameHoldTimerRef.current = null;
+    }
+    nameHoldStartRef.current = null;
+  }, []);
+
+  const clearTileHoldTimer = useCallback(() => {
+    if (tileHoldTimerRef.current !== null) {
+      window.clearTimeout(tileHoldTimerRef.current);
+      tileHoldTimerRef.current = null;
+    }
+    tileHoldStartRef.current = null;
+  }, []);
+
+  const handleTilePointerDown = (tile: string, isOff: boolean, e: React.PointerEvent) => {
+    if (isOff) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearTileHoldTimer();
+    suppressNextTileClickRef.current = false;
+    tileHoldStartRef.current = { x: e.clientX, y: e.clientY };
+    tileHoldTimerRef.current = window.setTimeout(() => {
+      clearTileHoldTimer();
+      suppressNextTileClickRef.current = true;
+      const low = tile.toLowerCase();
+      setHiddenBottomTiles((prev) => (prev.includes(low) ? prev : [...prev, low]));
+      onRemoveActiveLocation(tile);
+      setArmedCity((prev) => (prev.toLowerCase() === low ? '' : prev));
+      setNotice(`Removed "${tile}"`);
+    }, 1200);
+  };
+
+  const handleTilePointerMove = (e: React.PointerEvent) => {
+    const start = tileHoldStartRef.current;
+    if (!start) return;
+    if (Math.abs(e.clientX - start.x) > 8 || Math.abs(e.clientY - start.y) > 8) {
+      clearTileHoldTimer();
+    }
+  };
+
   const cancelActiveStroke = useCallback(() => {
+    clearCellHoldTimer();
     isPointerDownRef.current = false;
     pointerStartRef.current = null;
     unarmedTapRef.current = null;
     strokeCoordsRef.current = [];
     setStrokeCoords([]);
-  }, []);
+  }, [clearCellHoldTimer]);
+
+  const handleCrewPointerDown = (
+    empId: string,
+    empName: string,
+    e: React.PointerEvent
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearNameHoldTimer();
+    suppressNextNameClickRef.current = false;
+    nameHoldStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollTop: gridContainerRef.current?.scrollTop ?? 0,
+      windowScrollY: window.scrollY,
+    };
+    nameHoldTimerRef.current = window.setTimeout(() => {
+      clearNameHoldTimer();
+      suppressNextNameClickRef.current = true;
+      setEditingCrew({ id: empId, name: empName });
+    }, 2000);
+  };
+
+  const handleCrewPointerMove = (e: React.PointerEvent) => {
+    const start = nameHoldStartRef.current;
+    if (!start) return;
+    const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
+    const dx = Math.abs(e.clientX - start.x);
+    const dy = Math.abs(e.clientY - start.y);
+    if (
+      dx > 8 ||
+      dy > 8 ||
+      Math.abs(currentScrollTop - start.scrollTop) > 3 ||
+      Math.abs(window.scrollY - start.windowScrollY) > 3
+    ) {
+      clearNameHoldTimer();
+    }
+  };
 
   const handleGridPointerDown = (rowIndex: number, colIndex: number, e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
+    clearCellHoldTimer();
     const scrollTop = gridContainerRef.current?.scrollTop ?? 0;
     const windowScrollY = window.scrollY;
+    const emp = schedule.employees[rowIndex];
+    const day = days[colIndex];
+    const existing =
+      emp && day ? (schedule.cells[makeCellKey(emp.id, day.key)] || '').trim() : '';
+
+    if (existing && emp && day) {
+      cellHoldTargetRef.current = {
+        rowIndex,
+        colIndex,
+        x: e.clientX,
+        y: e.clientY,
+        scrollTop,
+        windowScrollY,
+      };
+      cellHoldTimerRef.current = window.setTimeout(() => {
+        clearCellHoldTimer();
+        cancelActiveStroke();
+        onClearWorkerFromSite(emp.id, [day.key]);
+        setNotice(`Cleared ${emp.name} ${day.shortDay}`);
+      }, 2000);
+    }
 
     if (!armedCity) {
       unarmedTapRef.current = {
@@ -626,6 +711,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     }
 
     setPendingConflict(null);
+    setShowClearConfirm(false);
     isPointerDownRef.current = true;
     pointerStartRef.current = {
       x: e.clientX,
@@ -643,6 +729,20 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     const start = pointerStartRef.current;
     const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
     const currentWindowScrollY = window.scrollY;
+
+    if (cellHoldTargetRef.current) {
+      const hold = cellHoldTargetRef.current;
+      const dx = Math.abs(e.clientX - hold.x);
+      const dy = Math.abs(e.clientY - hold.y);
+      if (
+        dx > 8 ||
+        dy > 8 ||
+        Math.abs(currentScrollTop - hold.scrollTop) > 3 ||
+        Math.abs(currentWindowScrollY - hold.windowScrollY) > 3
+      ) {
+        clearCellHoldTimer();
+      }
+    }
 
     if (unarmedTapRef.current) {
       const dx = Math.abs(e.clientX - unarmedTapRef.current.x);
@@ -685,6 +785,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     const c = Number(cellEl.dataset.studioCol);
     if (Number.isNaN(r) || Number.isNaN(c)) return;
 
+    if (
+      cellHoldTargetRef.current &&
+      (cellHoldTargetRef.current.rowIndex !== r || cellHoldTargetRef.current.colIndex !== c)
+    ) {
+      clearCellHoldTimer();
+    }
+
     const prev = strokeCoordsRef.current;
     const last = prev[prev.length - 1];
     if (last && last.rowIndex === r && last.colIndex === c) return;
@@ -716,6 +823,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
   };
 
   const handleGridPointerEnd = useCallback(() => {
+    clearCellHoldTimer();
+
     if (unarmedTapRef.current) {
       const tap = unarmedTapRef.current;
       unarmedTapRef.current = null;
@@ -748,15 +857,21 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     }
 
     commitStroke(finalCoords);
-  }, [commitStroke]);
+  }, [clearCellHoldTimer, commitStroke]);
 
   useEffect(() => {
     const onWindowUp = () => {
+      clearNameHoldTimer();
+      clearCellHoldTimer();
+      clearTileHoldTimer();
       if (isPointerDownRef.current || unarmedTapRef.current) {
         handleGridPointerEnd();
       }
     };
     const onWindowCancel = () => {
+      clearNameHoldTimer();
+      clearCellHoldTimer();
+      clearTileHoldTimer();
       if (isPointerDownRef.current || unarmedTapRef.current) {
         cancelActiveStroke();
       }
@@ -765,11 +880,14 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     window.addEventListener('pointercancel', onWindowCancel);
     window.addEventListener('scroll', onWindowCancel, { passive: true });
     return () => {
+      clearNameHoldTimer();
+      clearCellHoldTimer();
+      clearTileHoldTimer();
       window.removeEventListener('pointerup', onWindowUp);
       window.removeEventListener('pointercancel', onWindowCancel);
       window.removeEventListener('scroll', onWindowCancel);
     };
-  }, [cancelActiveStroke, handleGridPointerEnd]);
+  }, [cancelActiveStroke, clearCellHoldTimer, clearNameHoldTimer, clearTileHoldTimer, handleGridPointerEnd]);
 
   const strokeKeySet = useMemo(() => {
     const s = new Set<string>();
@@ -817,6 +935,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     e.preventDefault();
     const clean = stripHelperSuffix(customCityDraft);
     if (!clean) return;
+    const low = clean.toLowerCase();
+    setHiddenBottomTiles((prev) => prev.filter((item) => item !== low));
     onAddActiveLocation(clean);
     setPendingConflict(null);
     setArmedCity(clean);
@@ -841,6 +961,32 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
     resetBrowserZoom(false);
   };
 
+  const closeRenameCrewModal = () => {
+    setEditingCrew(null);
+    resetBrowserZoom(false);
+  };
+
+  const handleSubmitRenameCrew = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCrew) return;
+    const clean = editingCrew.name.trim().toUpperCase();
+    if (!clean) return;
+    onRenameEmployee(editingCrew.id, clean);
+    setEditingCrew(null);
+    resetBrowserZoom(false);
+    setNotice(`Renamed to "${clean}"`);
+  };
+
+  const handleClearWeek = () => {
+    onBatchClear({
+      employeeIds: schedule.employees.map((e) => e.id),
+      dayKeys: days.map((d) => d.key),
+    });
+    setPendingConflict(null);
+    setShowClearConfirm(false);
+    setNotice('Cleared entire week');
+  };
+
   const renderSitePanel = () => (
     <div className="h-full min-h-0 flex flex-col bg-white border border-[#DCE2E8] rounded-xl overflow-hidden">
       <div className="px-3 py-2 border-b border-[#EEF1F5] bg-[#F8FAFC] flex items-center justify-between gap-2 shrink-0">
@@ -863,7 +1009,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
           </div>
         ) : (
           siteGroups.map((site) => {
-            const detail = lookupSiteDetail(site.title, directories.siteDetails);
+            const detail = lookupSiteDetail(site.title, siteDetails);
             return (
               <div key={site.key} className="p-2.5 space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
@@ -1005,6 +1151,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             ref={gridContainerRef}
             onPointerMove={handleGridPointerMove}
             onScroll={() => {
+              clearNameHoldTimer();
+              clearCellHoldTimer();
               if (isPointerDownRef.current || unarmedTapRef.current) {
                 cancelActiveStroke();
               }
@@ -1013,7 +1161,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
               gridTemplateRows: `repeat(${Math.max(1, schedule.employees.length)}, minmax(0, 1fr))`,
               touchAction: 'pan-y',
             }}
-            className="flex-1 min-h-0 grid divide-y divide-[#EEF1F5] overflow-y-auto no-scrollbar"
+            className="flex-1 min-h-0 grid divide-y divide-[#EEF1F5] overflow-y-auto no-scrollbar select-none"
           >
             {schedule.employees.map((emp, rowIndex) => {
               const hasAlert = alertSet.has(emp.id);
@@ -1023,12 +1171,24 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                   key={emp.id}
                   className="flex items-stretch min-h-[34px]"
                 >
-                  {/* Crew Name Button (Tap to fill Mon–Fri) */}
+                  {/* Crew Name Button (Tap to fill Mon–Fri, hold 2s to rename) */}
                   <button
                     type="button"
-                    onClick={() => handleWorkerNameTap(emp.id, emp.name)}
-                    title={`Tap ${emp.name} to fill Mon–Fri`}
-                    className="w-[74px] sm:w-[118px] shrink-0 px-1.5 sm:px-2.5 bg-[#F8FAFC] hover:bg-sky-50 border-r border-[#DCE2E8] flex flex-col justify-center text-left transition-colors"
+                    onPointerDown={(e) => handleCrewPointerDown(emp.id, emp.name, e)}
+                    onPointerMove={handleCrewPointerMove}
+                    onPointerUp={clearNameHoldTimer}
+                    onPointerCancel={clearNameHoldTimer}
+                    onPointerLeave={clearNameHoldTimer}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (suppressNextNameClickRef.current) {
+                        suppressNextNameClickRef.current = false;
+                        return;
+                      }
+                      handleWorkerNameTap(emp.id, emp.name);
+                    }}
+                    title={`Tap ${emp.name} to fill Mon–Fri • Hold 2s to rename`}
+                    className="w-[74px] sm:w-[118px] shrink-0 px-1.5 sm:px-2.5 bg-[#F8FAFC] hover:bg-sky-50 border-r border-[#DCE2E8] flex flex-col justify-center text-left transition-colors select-none"
                   >
                     <div className="flex items-center justify-between gap-1 w-full">
                       <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1E252B] truncate leading-tight">
@@ -1038,6 +1198,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                         <span
                           role="button"
                           tabIndex={-1}
+                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             onRemoveExtraEmployee(emp.id);
@@ -1056,7 +1217,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                     )}
                   </button>
 
-                  {/* 7 Interactive Tap / Swipe-Paint Day Cells */}
+                  {/* 7 Interactive Tap / Swipe-Paint Day Cells (Hold 2s to erase filled cell) */}
                   <div className="flex-1 grid grid-cols-7 gap-[3px] p-[3px] bg-white">
                     {days.map((day, colIndex) => {
                       const k = makeCellKey(emp.id, day.key);
@@ -1072,8 +1233,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
                           data-studio-row={rowIndex}
                           data-studio-col={colIndex}
                           onPointerDown={(e) => handleGridPointerDown(rowIndex, colIndex, e)}
+                          onContextMenu={(e) => e.preventDefault()}
                           title={`${emp.name} ${day.shortDay}: ${rawVal || 'Open'}`}
-                          className={`relative rounded-md border flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden ${
+                          className={`relative rounded-md border flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden select-none ${
                             isStroke
                               ? 'ring-2 ring-[#00AEEF] border-[#00AEEF] bg-sky-100/80'
                               : rawVal
@@ -1113,30 +1275,26 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         <aside className="hidden lg:block h-full min-h-0">{renderSitePanel()}</aside>
       </div>
 
-      {/* Inline Clear Confirmation (compact 3 choices right-aligned above Clear) OR Conflict OR Feedback Bar */}
+      {/* Inline Conflict / Clear Week Confirm / Feedback Bar */}
       {showClearConfirm ? (
-        <div className="shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 text-[11px] sm:text-xs">
-          <button
-            type="button"
-            onClick={onClearWeek}
-            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold whitespace-nowrap"
-          >
-            Clear Week
-          </button>
-          <button
-            type="button"
-            onClick={onClearWeekends}
-            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold whitespace-nowrap"
-          >
-            Sat–Sun
-          </button>
-          <button
-            type="button"
-            onClick={onCloseClearConfirm}
-            className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-[#DCE2E8] text-[#475569] font-bold whitespace-nowrap"
-          >
-            Close
-          </button>
+        <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-rose-900 truncate">Clear entire week?</span>
+          <div className="flex items-center gap-1.5 ml-auto shrink-0">
+            <button
+              type="button"
+              onClick={handleClearWeek}
+              className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold whitespace-nowrap"
+            >
+              Clear Week
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClearConfirm(false)}
+              className="h-7 px-2.5 rounded-lg bg-white border border-[#DCE2E8] text-[11px] font-semibold text-[#475569]"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       ) : pendingConflict ? (
         <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1179,100 +1337,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         </div>
       ) : null}
 
-      {/* Bottom Thumb Zone: Modifier Strip (Span + Undo, Clear, Share/Check) + City Palette */}
-      <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2 space-y-1.5">
-        {/* Compact Smart Modifier Strip (same h-9 height as city palette, spaced cleanly) */}
-        <div className="flex items-center justify-between gap-2 sm:gap-4 overflow-x-auto no-scrollbar">
-          {/* Left: Span Mode with spacing */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {(
-              [
-                { id: '1d' as const, label: '1 Day' },
-                { id: 'mon-fri' as const, label: 'Mon–Fri' },
-                { id: 'sat-sun' as const, label: 'Sat–Sun' },
-              ] as const
-            ).map((sp) => {
-              const active = paintSpan === sp.id;
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => setPaintSpan(sp.id)}
-                  className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors ${
-                    active
-                      ? sp.id === 'sat-sun'
-                        ? 'bg-[#2C4B3E] border-[#2C4B3E] text-white'
-                        : 'bg-[#343E46] border-[#343E46] text-white'
-                      : sp.id === 'sat-sun'
-                        ? 'bg-emerald-50/70 border-[#DCE2E8] text-[#2C4B3E] hover:border-[#2C4B3E]'
-                        : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#475569] hover:text-[#1E252B] hover:border-[#94A3B8]'
-                  }`}
-                >
-                  {sp.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Right: Undo (starting around middle) + Soft Rose Clear + Green Share / Soft Amber Check */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={!canUndo}
-              onClick={onUndo}
-              aria-label="Undo last change"
-              title={canUndo ? 'Undo last change' : 'Nothing to undo'}
-              className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                canUndo
-                  ? 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
-                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#CBD5E1] cursor-not-allowed'
-              }`}
-            >
-              <Undo2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Undo</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleClearConfirm}
-              aria-expanded={showClearConfirm}
-              title="Clear week or Sat–Sun shifts"
-              className={`h-9 px-2 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                showClearConfirm
-                  ? 'bg-rose-100 border-rose-300 text-rose-800'
-                  : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-              }`}
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Clear</span>
-            </button>
-
-            {isWeekComplete ? (
-              <button
-                type="button"
-                onClick={onSharePdf}
-                title="All Mon–Fri slots filled — Share or download A4 PDF"
-                className="h-9 px-2.5 sm:px-4 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Share</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenCheckModal}
-                title="Check missing Mon–Fri slots or share PDF anyway"
-                className="h-9 px-2 sm:px-3.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>Check</span>
-              </button>
-            )}
-          </div>
-        </div>
-
+      {/* Bottom Thumb Zone: City Palette */}
+      <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2">
         {/* Thumb City Palette (horizontal carousel — zero vertical expansion) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x pb-0.5">
+        <div
+          onScroll={clearTileHoldTimer}
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x"
+        >
           <button
             type="button"
             onClick={() => setShowCustomCityModal(true)}
@@ -1289,8 +1360,21 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
               <button
                 key={tile}
                 type="button"
-                onClick={() => selectTile(tile)}
-                className={`h-9 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                onPointerDown={(e) => handleTilePointerDown(tile, isOff, e)}
+                onPointerMove={handleTilePointerMove}
+                onPointerUp={clearTileHoldTimer}
+                onPointerCancel={clearTileHoldTimer}
+                onPointerLeave={clearTileHoldTimer}
+                onContextMenu={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (suppressNextTileClickRef.current) {
+                    suppressNextTileClickRef.current = false;
+                    return;
+                  }
+                  selectTile(tile);
+                }}
+                title={isOff ? tile : `Tap to select ${tile} • Hold to delete`}
+                className={`h-9 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors select-none ${
                   active
                     ? isOff
                       ? 'bg-rose-700 border-rose-700 text-white shadow-xs'
@@ -1317,13 +1401,28 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
             <Eraser className="w-3.5 h-3.5" />
             <span>Erase</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowClearConfirm((v) => !v)}
+            title="Clear entire week"
+            className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+              showClearConfirm
+                ? 'bg-rose-600 border-rose-600 text-white'
+                : 'bg-rose-50/70 border-rose-200 text-rose-700 hover:bg-rose-100'
+            }`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear</span>
+          </button>
         </div>
       </section>
 
-      {/* Simple 1-Line Card for Adding a City (16px font prevents mobile auto-zoom) */}
+      {/* Simple 1-Line Card for Adding a City (centered in visual viewport above keyboard) */}
       {showCustomCityModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/25 flex items-start justify-center pt-14 px-3"
+          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
+          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
           onClick={closeCustomCityModal}
         >
           <form
@@ -1357,10 +1456,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
         </div>
       )}
 
-      {/* Simple 1-Line Card for Adding Extra Crew (16px font prevents mobile auto-zoom) */}
+      {/* Simple 1-Line Card for Adding Extra Crew (centered in visual viewport above keyboard) */}
       {showAddCrewModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/25 flex items-start justify-center pt-14 px-3"
+          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
+          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
           onClick={closeAddCrewModal}
         >
           <form
@@ -1393,6 +1493,46 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Simple 1-Line Card for Renaming Crew (2s long-press, centered above keyboard) */}
+      {editingCrew && (
+        <div
+          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
+          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
+          onClick={closeRenameCrewModal}
+        >
+          <form
+            onSubmit={handleSubmitRenameCrew}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] bg-white rounded-xl border border-[#DCE2E8] shadow-xl p-2 flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              value={editingCrew.name}
+              onChange={(e) =>
+                setEditingCrew((prev) => (prev ? { ...prev, name: e.target.value } : null))
+              }
+              placeholder="Crew name..."
+              autoFocus
+              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={closeRenameCrewModal}
+              aria-label="Close"
+              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
-};
+});

@@ -1,4 +1,4 @@
-import type { DayColumn, EmployeeRow, SiteDetail, WeekSchedule, WeekTemplate } from '../types/schedule';
+import type { DayColumn, EmployeeRow, SiteDetail, WeekSchedule } from '../types/schedule';
 
 export const DEFAULT_WEEK_START = '2026-12-07';
 
@@ -65,38 +65,6 @@ const LEGACY_TO_NEW_EMPLOYEE_ID: Record<string, string> = {
   tom: 'thomas',
 };
 
-export function isLegacyDemoEmployeeRoster(employees: Array<{ id: string }>): boolean {
-  if (!Array.isArray(employees) || employees.length !== LEGACY_DEMO_EMPLOYEE_IDS.size) {
-    return false;
-  }
-  return employees.every((e) => LEGACY_DEMO_EMPLOYEE_IDS.has(e.id));
-}
-
-function isUnsortedTenDemoRoster(employees: Array<{ id: string }>): boolean {
-  return (
-    Array.isArray(employees) &&
-    employees.length === UNSORTED_TEN_IDS.length &&
-    employees.every((e, idx) => e.id === UNSORTED_TEN_IDS[idx])
-  );
-}
-
-function remapCellDictionary<T>(
-  record: Record<string, T> | undefined
-): Record<string, T> {
-  if (!record) return {};
-  const next: Record<string, T> = {};
-  for (const [cellKey, val] of Object.entries(record)) {
-    const sepIdx = cellKey.indexOf('__');
-    if (sepIdx <= 0) continue;
-    const empId = cellKey.slice(0, sepIdx);
-    const dayKey = cellKey.slice(sepIdx + 2);
-    const mappedId = LEGACY_TO_NEW_EMPLOYEE_ID[empId];
-    if (!mappedId) continue;
-    next[`${mappedId}__${dayKey}`] = val;
-  }
-  return next;
-}
-
 const PREV_TEN_DEMO_IDS = new Set([
   'alex',
   'antony',
@@ -111,12 +79,43 @@ const PREV_TEN_DEMO_IDS = new Set([
   'tom',
 ]);
 
+function isLegacyDemoEmployeeRoster(employees: Array<{ id: string }>): boolean {
+  return (
+    Array.isArray(employees) &&
+    employees.length === LEGACY_DEMO_EMPLOYEE_IDS.size &&
+    employees.every((e) => LEGACY_DEMO_EMPLOYEE_IDS.has(e.id))
+  );
+}
+
+function isUnsortedTenDemoRoster(employees: Array<{ id: string }>): boolean {
+  return (
+    Array.isArray(employees) &&
+    employees.length === UNSORTED_TEN_IDS.length &&
+    employees.every((e, idx) => e.id === UNSORTED_TEN_IDS[idx])
+  );
+}
+
 function isPreviousTenDemoRoster(employees: Array<{ id: string }>): boolean {
   return (
     Array.isArray(employees) &&
     employees.length === 10 &&
     employees.every((e) => PREV_TEN_DEMO_IDS.has(e.id))
   );
+}
+
+function remapCellDictionary<T>(record: Record<string, T> | undefined): Record<string, T> {
+  if (!record) return {};
+  const next: Record<string, T> = {};
+  for (const [cellKey, val] of Object.entries(record)) {
+    const sepIdx = cellKey.indexOf('__');
+    if (sepIdx <= 0) continue;
+    const empId = cellKey.slice(0, sepIdx);
+    const dayKey = cellKey.slice(sepIdx + 2);
+    const mappedId = LEGACY_TO_NEW_EMPLOYEE_ID[empId];
+    if (!mappedId) continue;
+    next[`${mappedId}__${dayKey}`] = val;
+  }
+  return next;
 }
 
 function remapPreviousTenDict<T>(record: Record<string, T> | undefined): Record<string, T> {
@@ -230,7 +229,7 @@ export function createEmptyWeekSchedule(
   };
 }
 
-export const NON_WORKING_VALUES = new Set([
+const NON_WORKING_VALUES = new Set([
   '',
   '-',
   '—',
@@ -276,22 +275,33 @@ const CITY_TONES = [
   'bg-slate-100/90 text-slate-900 border-slate-200/80',
 ];
 
+const cellToneCache = new Map<string, string>();
+
 export function getCellToneClass(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
+  const cached = cellToneCache.get(trimmed);
+  if (cached !== undefined) return cached;
+
   const upper = trimmed.toUpperCase();
+  let result: string;
   if (upper === 'OFF' || upper === 'HOLIDAY' || upper === 'SICK' || upper === 'LEAVE') {
-    return 'bg-rose-50/75 text-rose-900 border-rose-200/60';
+    result = 'bg-rose-50/75 text-rose-900 border-rose-200/60';
+  } else if (upper === 'YARD' || upper === 'TRAVELLING') {
+    result = 'bg-slate-100/90 text-slate-800 border-slate-200/80';
+  } else {
+    const base = upper.replace(/\s*\+\d+.*$/, '').trim();
+    let hash = 0;
+    for (let i = 0; i < base.length; i++) {
+      hash = (hash * 31 + base.charCodeAt(i)) >>> 0;
+    }
+    result = CITY_TONES[hash % CITY_TONES.length];
   }
-  if (upper === 'YARD' || upper === 'TRAVELLING') {
-    return 'bg-slate-100/90 text-slate-800 border-slate-200/80';
+
+  if (cellToneCache.size < 250) {
+    cellToneCache.set(trimmed, result);
   }
-  const base = upper.replace(/\s*\+\d+.*$/, '').trim();
-  let hash = 0;
-  for (let i = 0; i < base.length; i++) {
-    hash = (hash * 31 + base.charCodeAt(i)) >>> 0;
-  }
-  return CITY_TONES[hash % CITY_TONES.length];
+  return result;
 }
 
 export function getActiveCitiesFromCells(cells: Record<string, string>): string[] {
@@ -306,51 +316,6 @@ export function getActiveCitiesFromCells(cells: Record<string, string>): string[
     .map(([name]) => name);
 }
 
-export interface SiteBreakdownItem {
-  location: string;
-  crewDays: number;
-  personDays: number;
-  uniqueCrew: number;
-}
-
-export function getSiteBreakdown(
-  employees: EmployeeRow[],
-  days: DayColumn[],
-  cells: Record<string, string>
-): SiteBreakdownItem[] {
-  const map = new Map<
-    string,
-    { crewDays: number; personDays: number; workers: Set<string> }
-  >();
-
-  for (const emp of employees) {
-    for (const day of days) {
-      const key = makeCellKey(emp.id, day.key);
-      const val = (cells[key] || '').trim();
-      if (!val) continue;
-      const existing = map.get(val) || {
-        crewDays: 0,
-        personDays: 0,
-        workers: new Set<string>(),
-      };
-      existing.crewDays += 1;
-      const head = parseCellPersonCount(val);
-      existing.personDays += head > 0 ? head : 1;
-      existing.workers.add(emp.id);
-      map.set(val, existing);
-    }
-  }
-
-  return Array.from(map.entries())
-    .map(([location, data]) => ({
-      location,
-      crewDays: data.crewDays,
-      personDays: data.personDays,
-      uniqueCrew: data.workers.size,
-    }))
-    .sort((a, b) => b.personDays - a.personDays);
-}
-
 export function lookupSiteDetail(
   locationName: string,
   siteDetails?: Record<string, SiteDetail>
@@ -363,213 +328,10 @@ export function lookupSiteDetail(
   return siteDetails[base];
 }
 
-export function buildWhatsAppSummary(
-  schedule: WeekSchedule,
-  days: DayColumn[],
-  siteDetails?: Record<string, SiteDetail>
-): string {
-  const lines: string[] = [
-    `*WEEKLY CREW LOCATIONS*`,
-    `Week commencing: ${formatWeekCommencing(schedule.weekStart)}`,
-    `Prepared by: ${schedule.preparedBy}`,
-    ``,
-  ];
-
-  const usedSites = new Set<string>();
-
-  for (const emp of schedule.employees) {
-    const dayEntries: string[] = [];
-    for (const day of days) {
-      const key = makeCellKey(emp.id, day.key);
-      const val = (schedule.cells[key] || '').trim();
-      if (val) {
-        usedSites.add(val);
-        dayEntries.push(`${day.shortDay}: ${val}`);
-      }
-    }
-    if (dayEntries.length > 0) {
-      lines.push(`*${emp.name}* — ${dayEntries.join(' | ')}`);
-    }
-  }
-
-  if (lines.length === 4) {
-    lines.push('No crew locations assigned yet.');
-  }
-
-  if (siteDetails) {
-    const siteInfoLines: string[] = [];
-    const seen = new Set<string>();
-    for (const loc of usedSites) {
-      const detail = lookupSiteDetail(loc, siteDetails);
-      const baseKey = loc.replace(/\s*\+\d+.*$/, '').trim();
-      if (detail && (detail.postcode || detail.contact) && !seen.has(baseKey.toLowerCase())) {
-        seen.add(baseKey.toLowerCase());
-        const parts = [detail.postcode, detail.contact].filter(Boolean).join(' · ');
-        siteInfoLines.push(`• ${baseKey}: ${parts}`);
-      }
-    }
-    if (siteInfoLines.length > 0) {
-      lines.push('');
-      lines.push('*Site Details*');
-      lines.push(...siteInfoLines);
-    }
-  }
-
-  lines.push('');
-  const totals = days.map(
-    (d) => `${d.shortDay}: ${calculateDayHeadcount(schedule.employees, schedule.cells, d.key)}`
-  );
-  lines.push(`Planned Headcount -> ${totals.join(' · ')}`);
-
-  return lines.join('\n');
-}
-
-export function buildWhatsAppBySiteSummary(
-  schedule: WeekSchedule,
-  days: DayColumn[],
-  siteDetails?: Record<string, SiteDetail>
-): string {
-  const siteMap = new Map<string, Map<string, string[]>>();
-
-  for (const emp of schedule.employees) {
-    for (const day of days) {
-      const key = makeCellKey(emp.id, day.key);
-      const val = (schedule.cells[key] || '').trim();
-      if (!val) continue;
-      if (!siteMap.has(val)) {
-        siteMap.set(val, new Map());
-      }
-      const crewDays = siteMap.get(val)!;
-      if (!crewDays.has(emp.name)) {
-        crewDays.set(emp.name, []);
-      }
-      crewDays.get(emp.name)!.push(day.shortDay);
-    }
-  }
-
-  const lines: string[] = [
-    `*CREW BY SITE — ${formatWeekCommencing(schedule.weekStart)}*`,
-    `Prepared by: ${schedule.preparedBy}`,
-    ``,
-  ];
-
-  const sortedSites = Array.from(siteMap.entries()).sort((a, b) => b[1].size - a[1].size);
-
-  if (sortedSites.length === 0) {
-    lines.push('No crew locations assigned yet.');
-  } else {
-    for (const [site, crewDays] of sortedSites) {
-      const detail = lookupSiteDetail(site, siteDetails);
-      const postcodeSuffix = detail?.postcode ? ` [${detail.postcode}]` : '';
-      lines.push(`*${site}*${postcodeSuffix} (${crewDays.size} crew)`);
-      for (const [empName, empDays] of crewDays.entries()) {
-        const dayStr =
-          empDays.length === 5 && empDays.every((d, i) => d === SHORT_DAYS[i])
-            ? 'MON–FRI'
-            : empDays.join(', ');
-        lines.push(`  • ${empName}: ${dayStr}`);
-      }
-      if (detail?.contact || detail?.notes) {
-        const extra = [detail.contact, detail.notes].filter(Boolean).join(' — ');
-        lines.push(`  _Note: ${extra}_`);
-      }
-      lines.push('');
-    }
-  }
-
-  const totals = days.map(
-    (d) => `${d.shortDay}: ${calculateDayHeadcount(schedule.employees, schedule.cells, d.key)}`
-  );
-  lines.push(`Planned Headcount -> ${totals.join(' · ')}`);
-  return lines.join('\n');
-}
-
-function escapeCsvCell(val: string | number): string {
-  const s = String(val);
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
-export function generateScheduleCsv(schedule: WeekSchedule, days: DayColumn[]): string {
-  const headers = [
-    'Employee',
-    ...days.map((d) => `${d.shortDay} (${d.dateLabel})`),
-    'Working Days',
-    'Leave / Off Days',
-  ];
-
-  const rows: string[][] = [headers];
-
-  for (const emp of schedule.employees) {
-    let working = 0;
-    let leave = 0;
-    const dayVals = days.map((d) => {
-      const key = makeCellKey(emp.id, d.key);
-      const val = (schedule.cells[key] || '').trim();
-      if (val) {
-        const upper = val.toUpperCase();
-        if (NON_WORKING_VALUES.has(upper)) {
-          leave += 1;
-        } else {
-          working += 1;
-        }
-      }
-      return val;
-    });
-
-    rows.push([emp.name, ...dayVals, String(working), String(leave)]);
-  }
-
-  const headcountRow = [
-    'PLANNED HEADCOUNT',
-    ...days.map((d) => String(calculateDayHeadcount(schedule.employees, schedule.cells, d.key))),
-    '',
-    '',
-  ];
-  rows.push(headcountRow);
-
-  const csvContent = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
-  return `\uFEFF${csvContent}`;
-}
-
-export function downloadScheduleCsv(schedule: WeekSchedule, days: DayColumn[]): string {
-  const csv = generateScheduleCsv(schedule, days);
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const fileName = `Weekly_Crew_Locations_${schedule.weekStart}.csv`;
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  return fileName;
-}
-
-export function getChangedCellsSinceShare(schedule: WeekSchedule): Set<string> {
-  const changed = new Set<string>();
-  if (!schedule.lastSharedAt || !schedule.lastSharedCells) return changed;
-  const allKeys = new Set([
-    ...Object.keys(schedule.cells),
-    ...Object.keys(schedule.lastSharedCells),
-  ]);
-  for (const key of allKeys) {
-    const curr = (schedule.cells[key] || '').trim();
-    const prev = (schedule.lastSharedCells[key] || '').trim();
-    if (curr !== prev) {
-      changed.add(key);
-    }
-  }
-  return changed;
-}
-
 export function getMondayOfDate(dateIso: string): string {
   const dt = parseISODate(dateIso);
   if (Number.isNaN(dt.getTime())) return DEFAULT_WEEK_START;
-  const day = dt.getDay(); // 0 = Sun, 1 = Mon, ...
+  const day = dt.getDay();
   const diffToMonday = day === 0 ? -6 : 1 - day;
   dt.setDate(dt.getDate() + diffToMonday);
   return formatISODate(dt);
@@ -600,7 +362,7 @@ export function getUnassignedMonFriSummary(
   schedule: WeekSchedule,
   days: DayColumn[]
 ): UnassignedMonFriSummary {
-  const workDays = days.slice(0, 5); // Mon - Fri only
+  const workDays = days.slice(0, 5);
   const unassignedEmployees: UnassignedEmployeeGap[] = [];
   let totalMissingSlots = 0;
   let assignedSlots = 0;
@@ -642,115 +404,7 @@ export function getUnassignedMonFriSummary(
   };
 }
 
-export const DEFAULT_DEMO_CREW_GROUPS = [
-  { id: 'grp_team_north', name: 'Team North', employeeIds: ['arthur', 'lucas', 'peter'] },
-  { id: 'grp_london_pair', name: 'London Pair', employeeIds: ['martin', 'thomas'] },
-  { id: 'grp_midlands', name: 'Midlands Crew', employeeIds: ['david', 'henry', 'oliver'] },
-];
-
-export function migrateLegacyCrewGroups<
-  T extends { id: string; name: string; employeeIds: string[] }
->(groups?: T[]): T[] | undefined {
-  if (!groups) return undefined;
-  const hasAnyLegacy = groups.some((g) =>
-    g.employeeIds.some(
-      (id) => LEGACY_DEMO_EMPLOYEE_IDS.has(id) || PREV_TEN_DEMO_IDS.has(id)
-    )
-  );
-  if (!hasAnyLegacy) return groups;
-  return groups.map((g) => {
-    const preset = DEFAULT_DEMO_CREW_GROUPS.find((d) => d.id === g.id);
-    if (preset) {
-      return { ...g, employeeIds: [...preset.employeeIds] };
-    }
-    const mappedIds = Array.from(
-      new Set(
-        g.employeeIds
-          .map((id) => LEGACY_TO_NEW_EMPLOYEE_ID[id] || (LEGACY_DEMO_EMPLOYEE_IDS.has(id) ? '' : id))
-          .filter(Boolean)
-      )
-    );
-    return {
-      ...g,
-      employeeIds: mappedIds.length > 0 ? mappedIds : ['arthur', 'peter'],
-    };
-  });
-}
-
-export function createDemoSampleSchedule(
-  weekStart = DEFAULT_WEEK_START,
-  preparedBy = 'SPV Demo'
-): WeekSchedule {
-  const base = createEmptyWeekSchedule(weekStart, preparedBy);
-  const weekDays = getWeekDays(weekStart);
-  const byDay = Object.fromEntries(weekDays.map((d) => [d.shortDay, d.key])) as Record<string, string>;
-  const nowIso = new Date().toISOString();
-
-  const assignRow = (
-    empId: string,
-    entries: Array<{ days: string[]; val: string }>
-  ) => {
-    for (const entry of entries) {
-      for (const sd of entry.days) {
-        const dayKey = byDay[sd];
-        if (!dayKey) continue;
-        const k = makeCellKey(empId, dayKey);
-        base.cells[k] = entry.val;
-        base.cellAuthors![k] = preparedBy;
-        base.cellUpdatedAt![k] = nowIso;
-      }
-    }
-  };
-
-  assignRow('peter', [
-    { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Leeds +1' },
-    { days: ['SAT', 'SUN'], val: 'OFF' },
-  ]);
-  assignRow('arthur', [
-    { days: ['MON', 'TUE', 'WED'], val: 'York' },
-    { days: ['THU', 'FRI'], val: 'Hull' },
-  ]);
-  assignRow('lucas', [
-    { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Leeds' },
-    { days: ['SAT', 'SUN'], val: 'OFF' },
-  ]);
-  assignRow('thomas', [
-    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London +2' },
-    { days: ['FRI'], val: 'Travelling' },
-  ]);
-  assignRow('martin', [
-    { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Manchester' },
-  ]);
-  assignRow('henry', [
-    { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Birmingham' },
-  ]);
-  assignRow('david', [
-    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'London' },
-    { days: ['FRI'], val: 'OFF' },
-  ]);
-  assignRow('oliver', [
-    { days: ['MON', 'TUE', 'WED'], val: 'Manchester' },
-    { days: ['THU', 'FRI'], val: 'Liverpool' },
-  ]);
-  assignRow('simon', [
-    { days: ['MON', 'TUE', 'WED', 'THU', 'FRI'], val: 'Nottingham' },
-  ]);
-  assignRow('george', [
-    { days: ['MON', 'TUE', 'WED', 'THU'], val: 'Sheffield' },
-    { days: ['FRI'], val: 'HOLIDAY' },
-  ]);
-
-  return base;
-}
-
 const NON_WORKING_CELL_REGEX = /^(?:off|hol(?:iday)?s?|annual\s*leave|leave|sick|ill|rest|unavail(?:able)?|x|-|—)$/i;
-
-export interface CrewScheduleAlert {
-  employeeId: string;
-  employeeName: string;
-  streakDays: number;
-  reasons: string[];
-}
 
 export function isWorkingScheduleValue(raw: string): boolean {
   const clean = raw.trim();
@@ -761,36 +415,19 @@ export function isWorkingScheduleValue(raw: string): boolean {
 export function getCrewScheduleAlerts(
   schedule: WeekSchedule,
   days: DayColumn[]
-): CrewScheduleAlert[] {
-  const alerts: CrewScheduleAlert[] = [];
+): Array<{ employeeId: string }> {
+  if (days.length < 7) return [];
+  const alerts: Array<{ employeeId: string }> = [];
 
   for (const emp of schedule.employees) {
     let workingDays = 0;
-    let hasOffOrBlank = false;
-
     for (const day of days) {
-      const k = makeCellKey(emp.id, day.key);
-      const val = (schedule.cells[k] || '').trim();
-      if (isWorkingScheduleValue(val)) {
-        workingDays += 1;
-      } else {
-        hasOffOrBlank = true;
-      }
+      const val = (schedule.cells[makeCellKey(emp.id, day.key)] || '').trim();
+      if (!isWorkingScheduleValue(val)) break;
+      workingDays += 1;
     }
-
-    const streakDays = !hasOffOrBlank && days.length >= 7 ? workingDays : 0;
-    const reasons: string[] = [];
-    if (streakDays >= 7) {
-      reasons.push('7 consecutive workdays (no OFF)');
-    }
-
-    if (reasons.length > 0) {
-      alerts.push({
-        employeeId: emp.id,
-        employeeName: emp.name,
-        streakDays,
-        reasons,
-      });
+    if (workingDays >= 7) {
+      alerts.push({ employeeId: emp.id });
     }
   }
 
@@ -826,11 +463,6 @@ const UK_CITY_ABBREVIATIONS: Record<string, string> = {
   glasgow: "G'gow",
 };
 
-/**
- * Shortens well-known UK cities using standard British written/colloquial abbreviations
- * (e.g. Birmingham -> B'ham, Liverpool -> L'pool, Manchester -> Manc) while preserving
- * crew count suffixes like " +1" and leaving cities without standard shortenings intact.
- */
 export function formatUkCityShort(rawValue: string): string {
   const trimmed = rawValue.trim();
   if (!trimmed) return rawValue;
@@ -845,42 +477,3 @@ export function formatUkCityShort(rawValue: string): string {
   }
   return trimmed;
 }
-
-export const DEFAULT_WEEK_TEMPLATES: WeekTemplate[] = [
-  {
-    id: 'tpl_standard_north',
-    name: 'Standard North Week',
-    createdAt: '2026-12-01T09:00:00.000Z',
-    assignments: {
-      ARTHUR: { MON: 'York', TUE: 'York', WED: 'York', THU: 'Hull', FRI: 'Hull' },
-      DAVID: { MON: 'London', TUE: 'London', WED: 'London', THU: 'London', FRI: 'OFF' },
-      GEORGE: { MON: 'Sheffield', TUE: 'Sheffield', WED: 'Sheffield', THU: 'Sheffield', FRI: 'HOLIDAY' },
-      HENRY: { MON: 'Birmingham', TUE: 'Birmingham', WED: 'Birmingham', THU: 'Birmingham', FRI: 'Birmingham' },
-      LUCAS: { MON: 'Leeds', TUE: 'Leeds', WED: 'Leeds', THU: 'Leeds', FRI: 'Leeds', SAT: 'OFF', SUN: 'OFF' },
-      MARTIN: { MON: 'Manchester', TUE: 'Manchester', WED: 'Manchester', THU: 'Manchester', FRI: 'Manchester' },
-      OLIVER: { MON: 'Manchester', TUE: 'Manchester', WED: 'Manchester', THU: 'Liverpool', FRI: 'Liverpool' },
-      PETER: { MON: 'Leeds +1', TUE: 'Leeds +1', WED: 'Leeds +1', THU: 'Leeds +1', FRI: 'Leeds +1', SAT: 'OFF', SUN: 'OFF' },
-      SIMON: { MON: 'Nottingham', TUE: 'Nottingham', WED: 'Nottingham', THU: 'Nottingham', FRI: 'Nottingham' },
-      THOMAS: { MON: 'London +2', TUE: 'London +2', WED: 'London +2', THU: 'London +2', FRI: 'Travelling' },
-    },
-  },
-  {
-    id: 'tpl_midlands_sprint',
-    name: 'Midlands & North Base',
-    createdAt: '2026-12-01T09:00:00.000Z',
-    assignments: {
-      ARTHUR: { MON: 'Birmingham', TUE: 'Birmingham', WED: 'Birmingham', THU: 'Birmingham', FRI: 'Birmingham' },
-      DAVID: { MON: 'Nottingham', TUE: 'Nottingham', WED: 'Nottingham', THU: 'Nottingham', FRI: 'York' },
-      GEORGE: { MON: 'Sheffield', TUE: 'Sheffield', WED: 'Sheffield', THU: 'Sheffield', FRI: 'Sheffield' },
-      HENRY: { MON: 'Birmingham', TUE: 'Birmingham', WED: 'Birmingham', THU: 'Birmingham', FRI: 'Birmingham' },
-      LUCAS: { MON: 'Leeds', TUE: 'Leeds', WED: 'Leeds', THU: 'Leeds', FRI: 'Leeds' },
-      MARTIN: { MON: 'Manchester', TUE: 'Manchester', WED: 'Manchester', THU: 'Manchester', FRI: 'Manchester' },
-      OLIVER: { MON: 'Liverpool', TUE: 'Liverpool', WED: 'Liverpool', THU: 'Liverpool', FRI: 'Liverpool' },
-      PETER: { MON: 'York', TUE: 'York', WED: 'York', THU: 'York', FRI: 'York' },
-      SIMON: { MON: 'Sheffield', TUE: 'Sheffield', WED: 'Sheffield', THU: 'Sheffield', FRI: 'Sheffield' },
-      THOMAS: { MON: 'Hull', TUE: 'Hull', WED: 'Hull', THU: 'Hull', FRI: 'Hull' },
-    },
-  },
-];
-
-
