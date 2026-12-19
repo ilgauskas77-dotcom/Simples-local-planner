@@ -477,3 +477,55 @@ export function formatUkCityShort(rawValue: string): string {
   }
   return trimmed;
 }
+
+export function getCurrentMondayIso(): string {
+  return getMondayOfDate(formatISODate(new Date()));
+}
+
+export function buildWhatsAppSummary(
+  schedule: WeekSchedule,
+  days: DayColumn[]
+): string {
+  const weekLabel = formatWeekCommencing(schedule.weekStart);
+  const lines: string[] = [`*Weekly Crew Locations — w/c ${weekLabel}*`];
+
+  let anyAssigned = false;
+  for (const emp of schedule.employees) {
+    const entries: string[] = [];
+    for (const day of days) {
+      const val = (schedule.cells[makeCellKey(emp.id, day.key)] || '').trim();
+      if (!val || val === '-' || val === '—') continue;
+      entries.push(`${day.shortDay.slice(0, 2)}: ${formatUkCityShort(val)}`);
+    }
+    if (entries.length === 0) continue;
+    anyAssigned = true;
+
+    // Compact identical Mon–Fri assignments
+    const monFriVals = days
+      .slice(0, 5)
+      .map((d) => (schedule.cells[makeCellKey(emp.id, d.key)] || '').trim());
+    const weekendEntries = days
+      .slice(5)
+      .map((d) => {
+        const v = (schedule.cells[makeCellKey(emp.id, d.key)] || '').trim();
+        return v && v !== '-' && v !== '—' ? `${d.shortDay.slice(0, 2)}: ${formatUkCityShort(v)}` : '';
+      })
+      .filter(Boolean);
+
+    if (monFriVals[0] && monFriVals.every((v) => v.toLowerCase() === monFriVals[0].toLowerCase())) {
+      const summary = `Mon–Fri: ${formatUkCityShort(monFriVals[0])}`;
+      lines.push(
+        `• *${emp.name}* — ${[summary, ...weekendEntries].join(', ')}`
+      );
+    } else {
+      lines.push(`• *${emp.name}* — ${entries.join(', ')}`);
+    }
+  }
+
+  if (!anyAssigned) {
+    lines.push('No shifts assigned yet.');
+  }
+
+  return lines.join('\n');
+}
+

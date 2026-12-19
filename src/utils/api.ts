@@ -68,6 +68,12 @@ export function fetchWorkspace(weekStart: string): Promise<WorkspacePayload> {
   return requestJson(`/api/workspace?weekStart=${q}`);
 }
 
+export function fetchScheduleMeta(
+  weekStart: string
+): Promise<{ weekStart: string; updatedAt: string | null }> {
+  return requestJson(`/api/schedule/${encodeURIComponent(weekStart)}/meta`);
+}
+
 export function saveScheduleRemote(
   schedule: WeekSchedule,
   options?: { baseUpdatedAt?: string; force?: boolean }

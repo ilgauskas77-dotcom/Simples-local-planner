@@ -1,4 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,8 +17,11 @@ import {
   ChevronRight,
   HelpCircle,
   LayoutGrid,
+  Loader2,
   MapPin,
+  MessageSquare,
   Share2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { DispatchStudioView } from './components/DispatchStudioView';
@@ -17,11 +29,22 @@ import { PdfScheduleSheet } from './components/PdfScheduleSheet';
 import { DEFAULT_WEEKLY_LOCATIONS } from './data/ukCities';
 import { useUndoHistory } from './hooks/useUndoHistory';
 import type { SavedDirectories, SyncStatus, WeekSchedule } from './types/schedule';
-import { fetchWorkspace, saveLocationsRemote, saveScheduleRemote } from './utils/api';
-import { downloadSchedulePdf, shareSchedulePdfFile } from './utils/pdfExport';
+import {
+  fetchScheduleMeta,
+  fetchWorkspace,
+  saveLocationsRemote,
+  saveScheduleRemote,
+} from './utils/api';
+import {
+  downloadSchedulePdf,
+  prefetchPdfModule,
+  shareSchedulePdfFile,
+} from './utils/pdfExport';
 import {
   DEFAULT_WEEK_START,
+  buildWhatsAppSummary,
   createEmptyWeekSchedule,
+  getCurrentMondayIso,
   getMondayOfDate,
   getUnassignedMonFriSummary,
   getWeekDays,
@@ -29,7 +52,7 @@ import {
   migrateLegacyDemoSchedule,
   shiftWeekStart,
 } from './utils/scheduleUtils';
-import { lockPinchZoomGestures, resetBrowserZoom } from './utils/viewportZoom';
+import { lockPinchZoomGestures, resetBrowserZoom, triggerHaptic } from './utils/viewportZoom';
 
 const HowToUsePage = lazy(() =>
   import('./components/HowToUsePage').then((m) => ({ default: m.HowToUsePage }))
@@ -173,16 +196,27 @@ export default function App() {
   const skipNextLocationsSyncRef = useRef(true);
   const baseUpdatedAtRef = useRef<string | undefined>(undefined);
 
-  const { recordSnapshot, stepUndo, stepRedo, clearHistory } = useUndoHistory();
+  const { canUndo, canRedo, recordSnapshot, stepUndo, stepRedo, clearHistory } = useUndoHistory();
 
   const scheduleRef = useRef<WeekSchedule>(schedule);
   scheduleRef.current = schedule;
+  const weekStartRef = useRef<string>(weekStart);
+  weekStartRef.current = weekStart;
+  const directoriesRef = useRef<SavedDirectories>(directories);
+  directoriesRef.current = directories;
+  const activeLocationsRef = useRef<string[]>(activeLocations);
+  activeLocationsRef.current = activeLocations;
 
   const [studioSubView, setStudioSubView] = useState<'grid' | 'sites'>('grid');
   const [showCheckModal, setShowCheckModal] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    () => (typeof navigator !== 'undefined' ? !navigator.onLine : false)
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const weekSwipeStartXRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     if (noticeTimerRef.current !== null) {
@@ -228,6 +262,36 @@ export default function App() {
     return schedule.employees.filter((e) => !gapSet.has(e.id));
   }, [monFriSummary.unassignedEmployees, schedule.employees]);
 
+  const deferredSchedule = useDeferredValue(schedule);
+  const currentMondayIso = useMemo(() => getCurrentMondayIso(), []);
+  const isViewingCurrentWeek = weekStart === currentMondayIso;
+
+  // Prefetch jsPDF during idle time so first PDF share is instant on mobile
+  useEffect(() => {
+    if (crewViewToken) return;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => prefetchPdfModule(), { timeout: 3000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => prefetchPdfModule(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [crewViewToken]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(ACTIVE_WEEK_KEY, weekStart);
@@ -236,29 +300,66 @@ export default function App() {
     }
   }, [weekStart]);
 
+  // Debounced localStorage writes to prevent main-thread jank on rapid mobile taps/swipes
   useEffect(() => {
-    try {
-      localStorage.setItem(`${STORAGE_PREFIX}${weekStart}`, JSON.stringify(schedule));
-    } catch {
-      // Ignore storage errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(`${STORAGE_PREFIX}${weekStart}`, JSON.stringify(schedule));
+      } catch {
+        // Ignore storage errors
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [schedule, weekStart]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(DIRECTORIES_KEY, JSON.stringify(directories));
-    } catch {
-      // Ignore
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DIRECTORIES_KEY, JSON.stringify(directories));
+      } catch {
+        // Ignore
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [directories]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(ACTIVE_LOCATIONS_KEY, JSON.stringify(activeLocations));
-    } catch {
-      // Ignore
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(ACTIVE_LOCATIONS_KEY, JSON.stringify(activeLocations));
+      } catch {
+        // Ignore
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [activeLocations]);
+
+  // Flush latest state synchronously if user hides or leaves the app
+  useEffect(() => {
+    const flushLocalStorage = () => {
+      try {
+        localStorage.setItem(
+          `${STORAGE_PREFIX}${weekStartRef.current}`,
+          JSON.stringify(scheduleRef.current)
+        );
+        localStorage.setItem(DIRECTORIES_KEY, JSON.stringify(directoriesRef.current));
+        localStorage.setItem(ACTIVE_LOCATIONS_KEY, JSON.stringify(activeLocationsRef.current));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushLocalStorage();
+      }
+    };
+    window.addEventListener('pagehide', flushLocalStorage);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushLocalStorage);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Hydrate workspace state from backend
   useEffect(() => {
@@ -302,9 +403,11 @@ export default function App() {
           setSchedule(loadWeekSchedule(weekStart, currentAuthorName));
         }
         syncStatusRef.current = 'synced';
+        setIsOffline(false);
       } catch {
         if (cancelled) return;
         syncStatusRef.current = 'offline';
+        setIsOffline(true);
       }
     };
 
@@ -407,7 +510,7 @@ export default function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [crewViewToken, weekStart]);
 
-  // Background poll for concurrent remote updates
+  // Lightweight background meta poll for concurrent remote updates (saves mobile data & battery)
   useEffect(() => {
     if (crewViewToken) return;
     const checkRemoteUpdates = async () => {
@@ -419,6 +522,10 @@ export default function App() {
         return;
       }
       try {
+        const meta = await fetchScheduleMeta(weekStart);
+        if (!meta.updatedAt || meta.updatedAt === baseUpdatedAtRef.current) {
+          return;
+        }
         const data = await fetchWorkspace(weekStart);
         if (
           data.schedule &&
@@ -444,7 +551,7 @@ export default function App() {
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    const interval = window.setInterval(() => void checkRemoteUpdates(), 25000);
+    const interval = window.setInterval(() => void checkRemoteUpdates(), 30000);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(interval);
@@ -795,17 +902,130 @@ export default function App() {
     }));
   }, []);
 
-  const handleExportPdf = async () => {
-    const result = await shareSchedulePdfFile(schedule, days);
-    if (result === 'shared') {
-      handleMarkShared();
-      showToast('PDF shared.');
+  const handleCopyFromLastWeek = useCallback(async () => {
+    const currentWeek = weekStartRef.current;
+    const prevWeekStart = shiftWeekStart(currentWeek, -1);
+    let prevSchedule: WeekSchedule | null = null;
+
+    try {
+      const raw = localStorage.getItem(`${STORAGE_PREFIX}${prevWeekStart}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as WeekSchedule;
+        if (parsed && Object.keys(parsed.cells || {}).length > 0) {
+          prevSchedule = migrateLegacyDemoSchedule({
+            ...parsed,
+            cellAuthors: parsed.cellAuthors || {},
+            cellUpdatedAt: parsed.cellUpdatedAt || {},
+          });
+        }
+      }
+    } catch {
+      // Fallback to remote fetch
+    }
+
+    if (!prevSchedule) {
+      try {
+        const data = await fetchWorkspace(prevWeekStart);
+        if (data.schedule && Object.keys(data.schedule.cells || {}).length > 0) {
+          prevSchedule = migrateLegacyDemoSchedule({
+            ...data.schedule,
+            cellAuthors: data.schedule.cellAuthors || {},
+            cellUpdatedAt: data.schedule.cellUpdatedAt || {},
+          });
+        }
+      } catch {
+        // Offline / fetch failed
+      }
+    }
+
+    if (!prevSchedule || Object.keys(prevSchedule.cells || {}).length === 0) {
+      showToast('Previous week has no shifts to copy.');
       return;
     }
-    if (result === 'unsupported') {
-      const fileName = await downloadSchedulePdf(schedule, days);
+
+    const prevDays = getWeekDays(prevWeekStart);
+    const targetDays = getWeekDays(currentWeek);
+    const nowIso = new Date().toISOString();
+    const nextCells: Record<string, string> = {};
+    const nextAuthors: Record<string, string> = {};
+    const nextUpdatedAt: Record<string, string> = {};
+    let copiedCount = 0;
+
+    for (const emp of prevSchedule.employees) {
+      for (let i = 0; i < prevDays.length && i < targetDays.length; i++) {
+        const val = (prevSchedule.cells[makeCellKey(emp.id, prevDays[i].key)] || '').trim();
+        if (!val) continue;
+        const targetKey = makeCellKey(emp.id, targetDays[i].key);
+        nextCells[targetKey] = val;
+        nextAuthors[targetKey] = currentAuthorName;
+        nextUpdatedAt[targetKey] = nowIso;
+        copiedCount += 1;
+      }
+    }
+
+    if (copiedCount === 0) {
+      showToast('Previous week has no shifts to copy.');
+      return;
+    }
+
+    recordSnapshot(scheduleRef.current);
+    setSchedule((prev) => ({
+      ...prev,
+      employees: prevSchedule!.employees.map((e) => ({ ...e })),
+      cells: nextCells,
+      cellAuthors: nextAuthors,
+      cellUpdatedAt: nextUpdatedAt,
+    }));
+    triggerHaptic(15);
+    showToast(`Copied ${copiedCount} shifts from last week.`);
+  }, [currentAuthorName, recordSnapshot, showToast]);
+
+  const handleShareWhatsApp = useCallback(async () => {
+    const currentDays = getWeekDays(scheduleRef.current.weekStart);
+    const summary = buildWhatsAppSummary(scheduleRef.current, currentDays);
+
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ text: summary });
+        handleMarkShared();
+        showToast('Summary shared.');
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(summary);
       handleMarkShared();
-      showToast(`Saved ${fileName}`);
+      triggerHaptic(12);
+      showToast('Copied WhatsApp summary.');
+    } catch {
+      showToast('Could not copy summary.');
+    }
+  }, [handleMarkShared, showToast]);
+
+  const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const result = await shareSchedulePdfFile(schedule, days);
+      if (result === 'shared') {
+        handleMarkShared();
+        showToast('PDF shared.');
+        return;
+      }
+      if (result === 'unsupported') {
+        const fileName = await downloadSchedulePdf(schedule, days);
+        handleMarkShared();
+        showToast(`Saved ${fileName}`);
+      }
+    } catch {
+      showToast('Failed to export PDF.');
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
@@ -859,62 +1079,81 @@ export default function App() {
             : 'flex-1 px-2 sm:px-4 ios-main-safe-top pb-6'
         }
       >
-        {/* Single-Row Top Bar: Grid & Sites (left), Week Commencing (center), Share & About (right) */}
+        {/* Single-Row Mobile-First Top Bar */}
         <header className="print-hide shrink-0 w-full mx-auto mb-1.5 max-w-[1260px]">
-          <div className="flex items-center justify-between gap-1 sm:gap-2">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {!showGuide ? (
                 <>
-                  <div className="lg:hidden flex items-center gap-1 sm:gap-1.5 shrink-0">
+                  <div className="lg:hidden flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => setStudioSubView('grid')}
-                      className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                      className={`h-10 min-w-[54px] sm:w-[76px] px-2 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                         studioSubView === 'grid'
                           ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
                           : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
                       }`}
                     >
-                      <LayoutGrid className="w-3 h-3 shrink-0" />
+                      <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                       <span>Grid</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setStudioSubView('sites')}
-                      className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                      className={`h-10 min-w-[54px] sm:w-[76px] px-2 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                         studioSubView === 'sites'
                           ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
                           : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
                       }`}
                     >
-                      <MapPin className="w-3 h-3 shrink-0" />
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
                       <span>Sites</span>
                     </button>
                   </div>
-                  <div className="hidden lg:block w-[154px] shrink-0" aria-hidden="true" />
+                  <div className="hidden lg:block w-[158px] shrink-0" aria-hidden="true" />
                 </>
               ) : (
-                <div className="w-[116px] sm:w-[154px] shrink-0" aria-hidden="true" />
+                <div className="w-[112px] sm:w-[158px] shrink-0" aria-hidden="true" />
               )}
             </div>
 
-            {/* Center: Direct Week Commencing Stepper (< Date >) */}
-            <div className="flex-1 flex justify-center min-w-0">
-              <div className="inline-flex items-center bg-white border border-[#DCE2E8] rounded-lg h-8 overflow-hidden shrink-0">
+            {/* Center: Swipeable Week Commencing Stepper (< Date >) + Today chip */}
+            <div className="flex-1 flex items-center justify-center gap-1 min-w-0">
+              <div
+                onTouchStart={(e) => {
+                  weekSwipeStartXRef.current = e.touches[0]?.clientX ?? null;
+                }}
+                onTouchEnd={(e) => {
+                  const startX = weekSwipeStartXRef.current;
+                  weekSwipeStartXRef.current = null;
+                  if (startX === null) return;
+                  const endX = e.changedTouches[0]?.clientX ?? startX;
+                  const dx = endX - startX;
+                  if (Math.abs(dx) > 45) {
+                    triggerHaptic(8);
+                    handleSelectWeek(shiftWeekStart(weekStart, dx < 0 ? 1 : -1));
+                  }
+                }}
+                className="inline-flex items-center bg-white border border-[#DCE2E8] rounded-lg h-10 overflow-hidden shrink-0"
+              >
                 <button
                   type="button"
-                  onClick={() => handleSelectWeek(shiftWeekStart(weekStart, -1))}
+                  onClick={() => {
+                    triggerHaptic(6);
+                    handleSelectWeek(shiftWeekStart(weekStart, -1));
+                  }}
                   aria-label="Previous week"
                   title="Previous week"
-                  className="h-full px-1 sm:px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-r border-[#E2E8F0]"
+                  className="h-full w-8 sm:w-9 flex items-center justify-center text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 active:bg-slate-100 border-r border-[#E2E8F0]"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
                 </button>
                 <label
                   title="Week commencing — pick date"
-                  className="relative h-full px-1 sm:px-2.5 flex items-center gap-1 text-[10.5px] sm:text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
+                  className="relative h-full px-2 sm:px-3 flex items-center gap-1 text-[11px] font-bold text-[#1E252B] font-mono-num cursor-pointer hover:bg-slate-50 whitespace-nowrap"
                 >
-                  <CalendarRange className="w-3 h-3 text-[#00AEEF] shrink-0" />
+                  <CalendarRange className="w-3.5 h-3.5 text-[#00AEEF] shrink-0" />
                   <span>{days[0]?.dateLabel || weekStart}</span>
                   <input
                     type="date"
@@ -925,53 +1164,80 @@ export default function App() {
                       }
                     }}
                     aria-label="Pick week starting Monday"
-                    className="sr-only"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
                 </label>
                 <button
                   type="button"
-                  onClick={() => handleSelectWeek(shiftWeekStart(weekStart, 1))}
+                  onClick={() => {
+                    triggerHaptic(6);
+                    handleSelectWeek(shiftWeekStart(weekStart, 1));
+                  }}
                   aria-label="Next week"
                   title="Next week"
-                  className="h-full px-1 sm:px-1.5 text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 border-l border-[#E2E8F0]"
+                  className="h-full w-8 sm:w-9 flex items-center justify-center text-[#475569] hover:text-[#1E252B] hover:bg-slate-50 active:bg-slate-100 border-l border-[#E2E8F0]"
                 >
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-            </div>
 
-            {/* Right Corner: Green Share + White About */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              {!showGuide ? (
+              {!isViewingCurrentWeek && !showGuide && (
                 <button
                   type="button"
                   onClick={() => {
-                    if (isWeekComplete) {
-                      void handleExportPdf();
-                    } else {
-                      setShowCheckModal(true);
-                    }
+                    triggerHaptic(8);
+                    handleSelectWeek(currentMondayIso);
                   }}
+                  title="Jump to current week"
+                  className="hidden sm:inline-flex h-10 px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-[#0369A1] text-[11px] font-bold items-center shrink-0 hover:bg-sky-100"
+                >
+                  Today
+                </button>
+              )}
+            </div>
+
+            {/* Right Corner: Offline badge (only when offline) + Share + Compact Guide (?) */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {isOffline && (
+                <span
+                  title="Offline — changes saved locally"
+                  aria-label="Offline mode"
+                  className="h-10 w-8 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 inline-flex items-center justify-center shrink-0"
+                >
+                  <WifiOff className="w-3.5 h-3.5" />
+                </span>
+              )}
+
+              {!showGuide ? (
+                <button
+                  type="button"
+                  disabled={isExportingPdf}
+                  onClick={() => setShowCheckModal(true)}
                   title={
                     isWeekComplete
-                      ? 'Share PDF'
-                      : 'Check missing Mon–Fri slots or Share PDF'
+                      ? 'Share PDF or WhatsApp summary'
+                      : 'Check missing Mon–Fri slots or share'
                   }
-                  className="h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                  className="h-10 min-w-[66px] sm:w-[82px] px-2.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
-                  <Share2 className="w-3 h-3 shrink-0" />
+                  {isExportingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span>Share</span>
                 </button>
               ) : (
-                <div className="w-[56px] sm:w-[74px] shrink-0" aria-hidden="true" />
+                <div className="w-[66px] sm:w-[82px] shrink-0" aria-hidden="true" />
               )}
 
               <button
                 type="button"
                 onClick={() => setShowGuide((v) => !v)}
                 aria-expanded={showGuide}
+                aria-label={showGuide ? 'Back to Schedule' : 'About and How to Use'}
                 title={showGuide ? 'Back to Schedule' : 'About & How to Use'}
-                className={`h-8 w-[56px] sm:w-[74px] px-1 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-10 w-10 sm:w-[76px] px-1 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   showGuide
                     ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
                     : 'bg-white border-[#DCE2E8] hover:border-[#00AEEF] text-[#475569]'
@@ -979,13 +1245,13 @@ export default function App() {
               >
                 {showGuide ? (
                   <>
-                    <ArrowLeft className="w-3 h-3 shrink-0" />
-                    <span>Back</span>
+                    <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Back</span>
                   </>
                 ) : (
                   <>
-                    <HelpCircle className="w-3 h-3 shrink-0" />
-                    <span>About</span>
+                    <HelpCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">About</span>
                   </>
                 )}
               </button>
@@ -1023,6 +1289,12 @@ export default function App() {
                 activeLocations={activeLocations}
                 siteDetails={directories.siteDetails}
                 monFriSummary={monFriSummary}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onCopyLastWeek={() => void handleCopyFromLastWeek()}
+                onShareWhatsApp={() => void handleShareWhatsApp()}
                 onBatchAssign={handleDispatchBatchAssign}
                 onBatchClear={handleDispatchBatchClear}
                 onToggleWorkerSiteDay={handleDispatchToggleSiteDay}
@@ -1037,9 +1309,9 @@ export default function App() {
               />
             </div>
 
-            {/* Hidden on screen, always ready when printing directly from browser */}
+            {/* Deferred & memoized so rapid mobile taps never block on the hidden print sheet */}
             <div className="hidden print:block">
-              <PdfScheduleSheet schedule={schedule} days={days} />
+              <PdfScheduleSheet schedule={deferredSchedule} days={days} />
             </div>
           </>
         )}
@@ -1061,19 +1333,31 @@ export default function App() {
             {/* Header */}
             <div className="px-4 py-3 border-b border-[#EEF1F5] flex items-center justify-between gap-2 bg-[#F8FAFC]">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-4 h-4" />
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    isWeekComplete
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {isWeekComplete ? (
+                    <CheckCircle2 className="w-4 h-4" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <h2
                     id="check-schedule-title"
                     className="text-sm font-extrabold text-[#1E252B] truncate"
                   >
-                    Schedule Check · Mon–Fri
+                    {isWeekComplete ? 'Ready to Share · Mon–Fri Full' : 'Schedule Check · Mon–Fri'}
                   </h2>
                   <p className="text-[11px] text-[#64748B] font-mono-num">
-                    {monFriSummary.assignedSlots}/{monFriSummary.totalWorkweekSlots} filled ·{' '}
-                    {monFriSummary.totalMissingSlots} missing
+                    {monFriSummary.assignedSlots}/{monFriSummary.totalWorkweekSlots} filled
+                    {monFriSummary.totalMissingSlots > 0
+                      ? ` · ${monFriSummary.totalMissingSlots} missing`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -1081,7 +1365,7 @@ export default function App() {
                 type="button"
                 onClick={() => setShowCheckModal(false)}
                 aria-label="Close check dialog"
-                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#1E252B] hover:bg-slate-200/60"
+                className="w-9 h-9 rounded-lg text-[#64748B] hover:text-[#1E252B] hover:bg-slate-200/60 flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1091,7 +1375,9 @@ export default function App() {
             <div className="px-4 pt-2.5 pb-1 shrink-0">
               <div className="h-2 w-full rounded-full bg-[#EEF1F5] overflow-hidden">
                 <div
-                  className="h-full bg-amber-400 transition-all duration-200"
+                  className={`h-full transition-all duration-200 ${
+                    isWeekComplete ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
                   style={{ width: `${completionPct}%` }}
                 />
               </div>
@@ -1099,34 +1385,35 @@ export default function App() {
 
             {/* Missing & Filled Breakdown */}
             <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 space-y-3">
-              {/* Missing Section */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
-                  Missing ({monFriSummary.unassignedEmployees.length} crew)
-                </div>
-                <div className="divide-y divide-[#EEF1F5] border border-amber-200 rounded-xl bg-amber-50/40 overflow-hidden">
-                  {monFriSummary.unassignedEmployees.map((emp) => (
-                    <div
-                      key={emp.employeeId}
-                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-extrabold text-[#1E252B] truncate">
-                        {emp.employeeName}
-                      </span>
-                      <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
-                        {emp.missingDays.map((d) => (
-                          <span
-                            key={d.dayKey}
-                            className="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 font-mono-num text-[10px] font-bold"
-                          >
-                            {d.shortDay}
-                          </span>
-                        ))}
+              {monFriSummary.unassignedEmployees.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
+                    Missing ({monFriSummary.unassignedEmployees.length} crew)
+                  </div>
+                  <div className="divide-y divide-[#EEF1F5] border border-amber-200 rounded-xl bg-amber-50/40 overflow-hidden">
+                    {monFriSummary.unassignedEmployees.map((emp) => (
+                      <div
+                        key={emp.employeeId}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-extrabold text-[#1E252B] truncate">
+                          {emp.employeeName}
+                        </span>
+                        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                          {emp.missingDays.map((d) => (
+                            <span
+                              key={d.dayKey}
+                              className="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 font-mono-num text-[10px] font-bold"
+                            >
+                              {d.shortDay}
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Filled Section */}
               {filledEmployees.length > 0 && (
@@ -1149,25 +1436,34 @@ export default function App() {
               )}
             </div>
 
-            {/* Footer Actions */}
+            {/* Footer Actions: WhatsApp Summary + Share PDF */}
             <div className="px-4 py-3 border-t border-[#EEF1F5] bg-[#F8FAFC] grid grid-cols-2 gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowCheckModal(false)}
-                className="h-10 px-3 rounded-xl border border-[#DCE2E8] bg-white hover:bg-slate-50 text-xs font-bold text-[#475569] whitespace-nowrap"
-              >
-                Back to Grid
-              </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowCheckModal(false);
+                  void handleShareWhatsApp();
+                }}
+                className="h-11 px-3 rounded-xl border border-[#DCE2E8] bg-white hover:bg-slate-50 text-xs font-bold text-[#1E252B] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>WhatsApp Text</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={() => {
+                  setShowCheckModal(false);
                   void handleExportPdf();
                 }}
-                className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Share PDF</span>
+                {isExportingPdf ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Share2 className="w-4 h-4 shrink-0" />
+                )}
+                <span>{isExportingPdf ? 'Building...' : 'Share PDF'}</span>
               </button>
             </div>
           </div>

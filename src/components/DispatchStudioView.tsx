@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Copy,
   Eraser,
   MapPin,
+  MessageSquare,
+  MoreHorizontal,
   Plus,
+  Redo2,
   Trash2,
+  Undo2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -16,14 +21,15 @@ import type {
 import {
   calculateDayHeadcount,
   getActiveCitiesFromCells,
-  getCellToneClass,
   getCrewScheduleAlerts,
   lookupSiteDetail,
   makeCellKey,
   parseCellPersonCount,
   type UnassignedMonFriSummary,
 } from '../utils/scheduleUtils';
-import { resetBrowserZoom, useVisualViewport } from '../utils/viewportZoom';
+import { resetBrowserZoom, triggerHaptic } from '../utils/viewportZoom';
+import { CrewRow, getHelperCount, stripHelperSuffix } from './DispatchGrid';
+import { ViewportModal } from './ViewportModal';
 
 interface DispatchStudioViewProps {
   schedule: WeekSchedule;
@@ -31,6 +37,12 @@ interface DispatchStudioViewProps {
   activeLocations: string[];
   siteDetails?: Record<string, SiteDetail>;
   monFriSummary: UnassignedMonFriSummary;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => boolean;
+  onRedo: () => boolean;
+  onCopyLastWeek: () => void;
+  onShareWhatsApp: () => void;
   onBatchAssign: (params: {
     employeeIds: string[];
     dayKeys: string[];
@@ -63,51 +75,13 @@ const NON_WORK_KEYS = new Set(['OFF', 'HOLIDAY', 'SICK', 'LEAVE']);
 const ERASER_VALUE = '__ERASER__';
 const HIDDEN_BOTTOM_TILES_KEY = 'spv_hidden_bottom_tiles_v1';
 
-const MICRO_CITY_MAP: Record<string, string> = {
-  birmingham: "B'ham",
-  liverpool: "L'pool",
-  manchester: 'Manc',
-  nottingham: 'Notts',
-  london: 'Lond',
-  leeds: 'Leeds',
-  york: 'York',
-  hull: 'Hull',
-  sheffield: 'Sheff',
-  newcastle: 'Newc',
-  edinburgh: 'Edin',
-  glasgow: 'Glas',
-  bristol: 'Bris',
-  cardiff: 'Card',
-  harrogate: 'Harr',
-  whitby: 'Whitb',
-  holiday: 'HOL',
-  travelling: 'Trav',
-  yard: 'Yard',
-  sick: 'Sick',
-  off: 'OFF',
-};
+const LONG_PRESS_CELL_MS = 550;
+const LONG_PRESS_NAME_MS = 550;
+const LONG_PRESS_TILE_MS = 650;
 
-function stripHelperSuffix(val: string): string {
-  return val.replace(/\s*\+\d+.*$/, '').trim();
-}
-
-function getHelperCount(val: string): number {
-  const m = val.match(/\+(\d+)/);
-  return m ? Number(m[1]) || 0 : 0;
-}
-
-function formatMicroLabel(rawVal: string): { label: string; helpers: number } {
-  const clean = stripHelperSuffix(rawVal);
-  const helpers = getHelperCount(rawVal);
-  if (!clean) return { label: '', helpers: 0 };
-  const mapped = MICRO_CITY_MAP[clean.toLowerCase()];
-  if (mapped) {
-    return { label: mapped, helpers };
-  }
-  if (clean.length <= 5) {
-    return { label: clean, helpers };
-  }
-  return { label: clean.slice(0, 4), helpers };
+interface ToastNotice {
+  message: string;
+  undoKind?: 'schedule' | 'tile';
 }
 
 export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(({
@@ -116,6 +90,12 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   activeLocations,
   siteDetails,
   monFriSummary,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onCopyLastWeek,
+  onShareWhatsApp,
   onBatchAssign,
   onBatchClear,
   onToggleWorkerSiteDay,
@@ -128,7 +108,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   onRemoveActiveLocation,
   studioSubView,
 }) => {
-  const viewport = useVisualViewport();
   const [armedCity, setArmedCity] = useState<string>('');
   const [hiddenBottomTiles, setHiddenBottomTiles] = useState<string[]>(() => {
     try {
@@ -149,7 +128,10 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   const [newCrewDraft, setNewCrewDraft] = useState('');
   const [editingCrew, setEditingCrew] = useState<{ id: string; name: string } | null>(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [notice, setNotice] = useState<ToastNotice | null>(null);
+
+  const lastRemovedTileRef = useRef<string | null>(null);
 
   const [pendingConflict, setPendingConflict] = useState<{
     title: string;
@@ -193,11 +175,24 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     windowScrollY: number;
   } | null>(null);
   const suppressNextNameClickRef = useRef(false);
+  const suppressNextCellClickRef = useRef(false);
   const tileHoldTimerRef = useRef<number | null>(null);
   const tileHoldStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextTileClickRef = useRef(false);
   const strokeCoordsRef = useRef<Array<{ rowIndex: number; colIndex: number }>>([]);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep latest schedule/days in refs for stable memoized handlers
+  const scheduleRef = useRef(schedule);
+  scheduleRef.current = schedule;
+  const daysRef = useRef(days);
+  daysRef.current = days;
+  const armedCityRef = useRef(armedCity);
+  armedCityRef.current = armedCity;
+
+  const showToast = useCallback((message: string, undoKind?: 'schedule' | 'tile') => {
+    setNotice({ message, undoKind });
+  }, []);
 
   useEffect(() => {
     try {
@@ -209,7 +204,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 2100);
+    const ms = notice.undoKind ? 3600 : 2100;
+    const t = window.setTimeout(() => setNotice(null), ms);
     return () => window.clearTimeout(t);
   }, [notice]);
 
@@ -321,6 +317,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   const selectTile = (tile: string) => {
     setPendingConflict(null);
     setShowClearConfirm(false);
+    setShowMoreMenu(false);
+    triggerHaptic(8);
     if (tile === ERASER_VALUE) {
       setArmedCity((prev) => (prev === ERASER_VALUE ? '' : ERASER_VALUE));
       return;
@@ -329,40 +327,63 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     setArmedCity((prev) => (prev.toLowerCase() === clean.toLowerCase() ? '' : clean));
   };
 
+  const clearPairsSafely = useCallback(
+    (pairList: Array<{ employeeId: string; dayKey: string }>) => {
+      if (pairList.length === 0) return;
+      const byEmp = new Map<string, string[]>();
+      for (const p of pairList) {
+        const arr = byEmp.get(p.employeeId) || [];
+        arr.push(p.dayKey);
+        byEmp.set(p.employeeId, arr);
+      }
+      if (byEmp.size === 1) {
+        const [empId, dKeys] = Array.from(byEmp.entries())[0];
+        onBatchClear({ employeeIds: [empId], dayKeys: dKeys });
+        return;
+      }
+      const allDaysSet = new Set(pairList.map((p) => p.dayKey));
+      if (pairList.length === byEmp.size * allDaysSet.size) {
+        onBatchClear({
+          employeeIds: Array.from(byEmp.keys()),
+          dayKeys: Array.from(allDaysSet),
+        });
+      } else {
+        for (const [empId, dKeys] of byEmp.entries()) {
+          onClearWorkerFromSite(empId, dKeys);
+        }
+      }
+    },
+    [onBatchClear, onClearWorkerFromSite]
+  );
+
   const applyPairsToSchedule = useCallback(
     (
       pairs: Array<{ employeeId: string; dayKey: string }>,
       allowConflictPrompt: boolean
     ) => {
-      if (!armedCity || pairs.length === 0) return;
+      const currentArmed = armedCityRef.current;
+      if (!currentArmed || pairs.length === 0) return;
 
-      if (isEraser) {
-        onBatchClear({
-          employeeIds: Array.from(new Set(pairs.map((p) => p.employeeId))),
-          dayKeys: Array.from(new Set(pairs.map((p) => p.dayKey))),
-        });
-        // Wait: if pairs is an arbitrary diagonal/multi-row stroke, clearing exact cross-product might clear unintended cells!
-        // Handle exact cell pairs cleanly when multi-row/non-rectangular, or call individual toggle/clear if 1 row!
+      if (currentArmed === ERASER_VALUE) {
+        clearPairsSafely(pairs);
         return;
       }
 
+      const sched = scheduleRef.current;
+      const curDays = daysRef.current;
       const uniqueEmpIds = Array.from(new Set(pairs.map((p) => p.employeeId)));
       const uniqueDayKeys = Array.from(new Set(pairs.map((p) => p.dayKey)));
 
-      // Single-cell tap fast path: toggle on/off or instant replace with undo notice
       if (pairs.length === 1) {
         const { employeeId, dayKey } = pairs[0];
         const k = makeCellKey(employeeId, dayKey);
-        const existing = (schedule.cells[k] || '').trim();
-        const emp = schedule.employees.find((e) => e.id === employeeId);
-        const day = days.find((d) => d.key === dayKey);
-        onToggleWorkerSiteDay(
-          employeeId,
-          dayKey,
-          armedValue
-        );
-        if (existing && stripHelperSuffix(existing).toLowerCase() !== armedCity.toLowerCase()) {
-          setNotice(`${emp?.name || ''} ${day?.shortDay || ''}: ${existing} → ${armedValue}`);
+        const existing = (sched.cells[k] || '').trim();
+        const emp = sched.employees.find((e) => e.id === employeeId);
+        const day = curDays.find((d) => d.key === dayKey);
+        triggerHaptic(8);
+        onToggleWorkerSiteDay(employeeId, dayKey, currentArmed);
+        if (existing && stripHelperSuffix(existing).toLowerCase() !== currentArmed.toLowerCase()) {
+          showToast(`${emp?.name || ''} ${day?.shortDay || ''}: ${existing} → ${currentArmed}`, 'schedule');
         }
         return;
       }
@@ -371,17 +392,17 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         let blankCount = 0;
         let conflictCount = 0;
         for (const p of pairs) {
-          const existing = (schedule.cells[makeCellKey(p.employeeId, p.dayKey)] || '').trim();
+          const existing = (sched.cells[makeCellKey(p.employeeId, p.dayKey)] || '').trim();
           if (!existing || existing === '-' || existing === '—') {
             blankCount += 1;
-          } else if (existing.toLowerCase() !== armedValue.toLowerCase()) {
+          } else if (existing.toLowerCase() !== currentArmed.toLowerCase()) {
             conflictCount += 1;
           }
         }
         if (conflictCount > 0) {
           const empName =
             uniqueEmpIds.length === 1
-              ? schedule.employees.find((e) => e.id === uniqueEmpIds[0])?.name || 'Crew'
+              ? sched.employees.find((e) => e.id === uniqueEmpIds[0])?.name || 'Crew'
               : `${uniqueEmpIds.length} crew`;
           setPendingConflict({
             title: `${empName}: ${conflictCount} already filled`,
@@ -396,39 +417,34 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
       onBatchAssign({
         employeeIds: uniqueEmpIds,
         dayKeys: uniqueDayKeys,
-        location: armedValue,
+        location: currentArmed,
         mode: 'overwrite',
       });
     },
-    [
-      armedCity,
-      armedValue,
-      days,
-      isEraser,
-      onBatchAssign,
-      onBatchClear,
-      onToggleWorkerSiteDay,
-      schedule.cells,
-      schedule.employees,
-    ]
+    [clearPairsSafely, onBatchAssign, onToggleWorkerSiteDay, showToast]
   );
 
-  // Execute an exact set of cells (supports arbitrary swipe strokes accurately)
   const commitStroke = useCallback(
     (coords: Array<{ rowIndex: number; colIndex: number }>) => {
-      if (!armedCity || coords.length === 0) return;
+      const currentArmed = armedCityRef.current;
+      if (!currentArmed || coords.length === 0) return;
 
-      // Single tap -> 1-day toggle/erase
+      const sched = scheduleRef.current;
+      const curDays = daysRef.current;
+      const erasing = currentArmed === ERASER_VALUE;
+
       if (coords.length === 1) {
         const { rowIndex, colIndex } = coords[0];
-        const emp = schedule.employees[rowIndex];
-        const day = days[colIndex];
+        const emp = sched.employees[rowIndex];
+        const day = curDays[colIndex];
         if (!emp || !day) return;
 
-        if (isEraser) {
+        if (erasing) {
           const k = makeCellKey(emp.id, day.key);
-          if ((schedule.cells[k] || '').trim()) {
+          if ((sched.cells[k] || '').trim()) {
+            triggerHaptic(10);
             onClearWorkerFromSite(emp.id, [day.key]);
+            showToast(`Cleared ${emp.name} ${day.shortDay}`, 'schedule');
           }
           return;
         }
@@ -437,13 +453,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         return;
       }
 
-      // Multi-cell swipe stroke!
-      // Collect bounding/exact touched pairs
       const pairList: Array<{ employeeId: string; dayKey: string }> = [];
       const seenKeys = new Set<string>();
       for (const c of coords) {
-        const emp = schedule.employees[c.rowIndex];
-        const day = days[c.colIndex];
+        const emp = sched.employees[c.rowIndex];
+        const day = curDays[c.colIndex];
         if (!emp || !day) continue;
         const k = makeCellKey(emp.id, day.key);
         if (seenKeys.has(k)) continue;
@@ -452,51 +466,20 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
       }
       if (pairList.length === 0) return;
 
-      if (isEraser) {
-        // Clear each row's touched days accurately
-        const byEmp = new Map<string, string[]>();
-        for (const p of pairList) {
-          const arr = byEmp.get(p.employeeId) || [];
-          arr.push(p.dayKey);
-          byEmp.set(p.employeeId, arr);
-        }
-        // If single emp or rectangular, batch clear; else clear sequentially
-        if (byEmp.size === 1) {
-          const [empId, dKeys] = Array.from(byEmp.entries())[0];
-          onBatchClear({ employeeIds: [empId], dayKeys: dKeys });
-        } else {
-          // Check if rectangular
-          const allDaysSet = new Set(pairList.map((p) => p.dayKey));
-          if (pairList.length === byEmp.size * allDaysSet.size) {
-            onBatchClear({
-              employeeIds: Array.from(byEmp.keys()),
-              dayKeys: Array.from(allDaysSet),
-            });
-          } else {
-            for (const [empId, dKeys] of byEmp.entries()) {
-              onClearWorkerFromSite(empId, dKeys);
-            }
-          }
-        }
+      if (erasing) {
+        clearPairsSafely(pairList);
+        triggerHaptic(12);
+        showToast(`Cleared ${pairList.length} cells`, 'schedule');
         return;
       }
 
-      // Non-eraser multi-cell swipe: if rectangular, use single batch assign; else apply per worker
-      const byEmp = new Map<string, string[]>();
-      for (const p of pairList) {
-        const arr = byEmp.get(p.employeeId) || [];
-        arr.push(p.dayKey);
-        byEmp.set(p.employeeId, arr);
-      }
-
-      // Check conflicts across stroke
       let conflictCount = 0;
       let blankCount = 0;
       for (const p of pairList) {
-        const existing = (schedule.cells[makeCellKey(p.employeeId, p.dayKey)] || '').trim();
+        const existing = (sched.cells[makeCellKey(p.employeeId, p.dayKey)] || '').trim();
         if (!existing || existing === '-' || existing === '—') {
           blankCount += 1;
-        } else if (existing.toLowerCase() !== armedValue.toLowerCase()) {
+        } else if (existing.toLowerCase() !== currentArmed.toLowerCase()) {
           conflictCount += 1;
         }
       }
@@ -511,12 +494,19 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         return;
       }
 
+      const byEmp = new Map<string, string[]>();
+      for (const p of pairList) {
+        const arr = byEmp.get(p.employeeId) || [];
+        arr.push(p.dayKey);
+        byEmp.set(p.employeeId, arr);
+      }
+
       const allDaysSet = new Set(pairList.map((p) => p.dayKey));
       if (pairList.length === byEmp.size * allDaysSet.size) {
         onBatchAssign({
           employeeIds: Array.from(byEmp.keys()),
           dayKeys: Array.from(allDaysSet),
-          location: armedValue,
+          location: currentArmed,
           mode: 'overwrite',
         });
       } else {
@@ -524,58 +514,55 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
           onBatchAssign({
             employeeIds: [empId],
             dayKeys: dKeys,
-            location: armedValue,
+            location: currentArmed,
             mode: 'overwrite',
           });
         }
       }
-      setNotice(`Painted ${pairList.length} shifts → ${armedValue}`);
+      triggerHaptic(12);
+      showToast(`Painted ${pairList.length} shifts → ${currentArmed}`, 'schedule');
     },
-    [
-      applyPairsToSchedule,
-      armedCity,
-      armedValue,
-      days,
-      isEraser,
-      onBatchAssign,
-      onBatchClear,
-      onClearWorkerFromSite,
-      schedule.cells,
-      schedule.employees,
-    ]
+    [applyPairsToSchedule, clearPairsSafely, onBatchAssign, onClearWorkerFromSite, showToast]
   );
 
-  const handleWorkerNameTap = (empId: string, empName: string) => {
-    if (!armedCity) {
-      setNotice('Tap a site below first');
-      return;
-    }
+  const handleWorkerNameTap = useCallback(
+    (empId: string, empName: string) => {
+      const currentArmed = armedCityRef.current;
+      if (!currentArmed) {
+        showToast('Tap a site below first');
+        return;
+      }
 
-    const monFriDays = days.slice(0, 5);
-    const monFriKeys = monFriDays.map((d) => d.key);
+      const sched = scheduleRef.current;
+      const monFriDays = daysRef.current.slice(0, 5);
+      const monFriKeys = monFriDays.map((d) => d.key);
 
-    if (isEraser) {
-      onBatchClear({ employeeIds: [empId], dayKeys: monFriKeys });
-      setNotice(`Cleared ${empName} Mon–Fri`);
-      return;
-    }
+      if (currentArmed === ERASER_VALUE) {
+        onBatchClear({ employeeIds: [empId], dayKeys: monFriKeys });
+        triggerHaptic(12);
+        showToast(`Cleared ${empName} Mon–Fri`, 'schedule');
+        return;
+      }
 
-    const allMatch = monFriDays.every(
-      (d) =>
-        (schedule.cells[makeCellKey(empId, d.key)] || '').trim().toLowerCase() ===
-        armedValue.toLowerCase()
-    );
-    if (allMatch) {
-      onBatchClear({ employeeIds: [empId], dayKeys: monFriKeys });
-      setNotice(`Cleared ${empName} Mon–Fri`);
-      return;
-    }
+      const allMatch = monFriDays.every(
+        (d) =>
+          (sched.cells[makeCellKey(empId, d.key)] || '').trim().toLowerCase() ===
+          currentArmed.toLowerCase()
+      );
+      if (allMatch) {
+        onBatchClear({ employeeIds: [empId], dayKeys: monFriKeys });
+        triggerHaptic(10);
+        showToast(`Cleared ${empName} Mon–Fri`, 'schedule');
+        return;
+      }
 
-    applyPairsToSchedule(
-      monFriDays.map((d) => ({ employeeId: empId, dayKey: d.key })),
-      true
-    );
-  };
+      applyPairsToSchedule(
+        monFriDays.map((d) => ({ employeeId: empId, dayKey: d.key })),
+        true
+      );
+    },
+    [applyPairsToSchedule, onBatchClear, showToast]
+  );
 
   const clearCellHoldTimer = useCallback(() => {
     if (cellHoldTimerRef.current !== null) {
@@ -611,11 +598,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
       clearTileHoldTimer();
       suppressNextTileClickRef.current = true;
       const low = tile.toLowerCase();
+      lastRemovedTileRef.current = tile;
       setHiddenBottomTiles((prev) => (prev.includes(low) ? prev : [...prev, low]));
       onRemoveActiveLocation(tile);
       setArmedCity((prev) => (prev.toLowerCase() === low ? '' : prev));
-      setNotice(`Removed "${tile}"`);
-    }, 1200);
+      triggerHaptic(20);
+      showToast(`Removed "${tile}"`, 'tile');
+    }, LONG_PRESS_TILE_MS);
   };
 
   const handleTilePointerMove = (e: React.PointerEvent) => {
@@ -635,95 +624,117 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     setStrokeCoords([]);
   }, [clearCellHoldTimer]);
 
-  const handleCrewPointerDown = (
-    empId: string,
-    empName: string,
-    e: React.PointerEvent
-  ) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    clearNameHoldTimer();
-    suppressNextNameClickRef.current = false;
-    nameHoldStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      scrollTop: gridContainerRef.current?.scrollTop ?? 0,
-      windowScrollY: window.scrollY,
-    };
-    nameHoldTimerRef.current = window.setTimeout(() => {
+  const handleCrewPointerDown = useCallback(
+    (empId: string, empName: string, e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       clearNameHoldTimer();
-      suppressNextNameClickRef.current = true;
-      setEditingCrew({ id: empId, name: empName });
-    }, 2000);
-  };
-
-  const handleCrewPointerMove = (e: React.PointerEvent) => {
-    const start = nameHoldStartRef.current;
-    if (!start) return;
-    const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
-    const dx = Math.abs(e.clientX - start.x);
-    const dy = Math.abs(e.clientY - start.y);
-    if (
-      dx > 8 ||
-      dy > 8 ||
-      Math.abs(currentScrollTop - start.scrollTop) > 3 ||
-      Math.abs(window.scrollY - start.windowScrollY) > 3
-    ) {
-      clearNameHoldTimer();
-    }
-  };
-
-  const handleGridPointerDown = (rowIndex: number, colIndex: number, e: React.PointerEvent) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-
-    clearCellHoldTimer();
-    const scrollTop = gridContainerRef.current?.scrollTop ?? 0;
-    const windowScrollY = window.scrollY;
-    const emp = schedule.employees[rowIndex];
-    const day = days[colIndex];
-    const existing =
-      emp && day ? (schedule.cells[makeCellKey(emp.id, day.key)] || '').trim() : '';
-
-    if (existing && emp && day) {
-      cellHoldTargetRef.current = {
-        rowIndex,
-        colIndex,
+      suppressNextNameClickRef.current = false;
+      nameHoldStartRef.current = {
         x: e.clientX,
         y: e.clientY,
+        scrollTop: gridContainerRef.current?.scrollTop ?? 0,
+        windowScrollY: window.scrollY,
+      };
+      nameHoldTimerRef.current = window.setTimeout(() => {
+        clearNameHoldTimer();
+        suppressNextNameClickRef.current = true;
+        triggerHaptic(18);
+        setEditingCrew({ id: empId, name: empName });
+      }, LONG_PRESS_NAME_MS);
+    },
+    [clearNameHoldTimer]
+  );
+
+  const handleCrewPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const start = nameHoldStartRef.current;
+      if (!start) return;
+      const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
+      const dx = Math.abs(e.clientX - start.x);
+      const dy = Math.abs(e.clientY - start.y);
+      if (
+        dx > 8 ||
+        dy > 8 ||
+        Math.abs(currentScrollTop - start.scrollTop) > 3 ||
+        Math.abs(window.scrollY - start.windowScrollY) > 3
+      ) {
+        clearNameHoldTimer();
+      }
+    },
+    [clearNameHoldTimer]
+  );
+
+  const handleCrewClick = useCallback(
+    (empId: string, empName: string) => {
+      if (suppressNextNameClickRef.current) {
+        suppressNextNameClickRef.current = false;
+        return;
+      }
+      handleWorkerNameTap(empId, empName);
+    },
+    [handleWorkerNameTap]
+  );
+
+  const handleGridPointerDown = useCallback(
+    (rowIndex: number, colIndex: number, e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      clearCellHoldTimer();
+      suppressNextCellClickRef.current = false;
+      const scrollTop = gridContainerRef.current?.scrollTop ?? 0;
+      const windowScrollY = window.scrollY;
+      const sched = scheduleRef.current;
+      const emp = sched.employees[rowIndex];
+      const day = daysRef.current[colIndex];
+      const existing =
+        emp && day ? (sched.cells[makeCellKey(emp.id, day.key)] || '').trim() : '';
+
+      if (existing && emp && day) {
+        cellHoldTargetRef.current = {
+          rowIndex,
+          colIndex,
+          x: e.clientX,
+          y: e.clientY,
+          scrollTop,
+          windowScrollY,
+        };
+        cellHoldTimerRef.current = window.setTimeout(() => {
+          clearCellHoldTimer();
+          suppressNextCellClickRef.current = true;
+          cancelActiveStroke();
+          triggerHaptic(18);
+          onClearWorkerFromSite(emp.id, [day.key]);
+          showToast(`Cleared ${emp.name} ${day.shortDay}`, 'schedule');
+        }, LONG_PRESS_CELL_MS);
+      }
+
+      if (!armedCityRef.current) {
+        unarmedTapRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          scrollTop,
+          windowScrollY,
+        };
+        return;
+      }
+
+      setPendingConflict(null);
+      setShowClearConfirm(false);
+      setShowMoreMenu(false);
+      isPointerDownRef.current = true;
+      pointerStartRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        pointerType: e.pointerType,
         scrollTop,
         windowScrollY,
       };
-      cellHoldTimerRef.current = window.setTimeout(() => {
-        clearCellHoldTimer();
-        cancelActiveStroke();
-        onClearWorkerFromSite(emp.id, [day.key]);
-        setNotice(`Cleared ${emp.name} ${day.shortDay}`);
-      }, 2000);
-    }
-
-    if (!armedCity) {
-      unarmedTapRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        scrollTop,
-        windowScrollY,
-      };
-      return;
-    }
-
-    setPendingConflict(null);
-    setShowClearConfirm(false);
-    isPointerDownRef.current = true;
-    pointerStartRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      pointerType: e.pointerType,
-      scrollTop,
-      windowScrollY,
-    };
-    const initial = [{ rowIndex, colIndex }];
-    strokeCoordsRef.current = initial;
-    setStrokeCoords(initial);
-  };
+      const initial = [{ rowIndex, colIndex }];
+      strokeCoordsRef.current = initial;
+      setStrokeCoords(initial);
+    },
+    [cancelActiveStroke, clearCellHoldTimer, onClearWorkerFromSite, showToast]
+  );
 
   const handleGridPointerMove = (e: React.PointerEvent) => {
     const start = pointerStartRef.current;
@@ -761,8 +772,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
 
     if (start) {
       if (
-        Math.abs(currentScrollTop - start.scrollTop) > 3 ||
-        Math.abs(currentWindowScrollY - start.windowScrollY) > 3
+        Math.abs(currentScrollTop - start.scrollTop) > 4 ||
+        Math.abs(currentWindowScrollY - start.windowScrollY) > 4
       ) {
         cancelActiveStroke();
         return;
@@ -771,7 +782,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
       if (start.pointerType === 'touch') {
         const dx = Math.abs(e.clientX - start.x);
         const dy = Math.abs(e.clientY - start.y);
-        if (dy > 14 && dy > dx * 1.25) {
+        if (dy > 18 && dy > dx * 1.4 && strokeCoordsRef.current.length <= 1) {
           cancelActiveStroke();
           return;
         }
@@ -796,7 +807,6 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     const last = prev[prev.length - 1];
     if (last && last.rowIndex === r && last.colIndex === c) return;
 
-    // Fill intermediate horizontal/vertical cells if finger moved fast along same row or same column
     const additions: Array<{ rowIndex: number; colIndex: number }> = [];
     if (last && last.rowIndex === r && Math.abs(last.colIndex - c) > 1) {
       const step = c > last.colIndex ? 1 : -1;
@@ -825,6 +835,12 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   const handleGridPointerEnd = useCallback(() => {
     clearCellHoldTimer();
 
+    if (suppressNextCellClickRef.current) {
+      suppressNextCellClickRef.current = false;
+      unarmedTapRef.current = null;
+      return;
+    }
+
     if (unarmedTapRef.current) {
       const tap = unarmedTapRef.current;
       unarmedTapRef.current = null;
@@ -833,7 +849,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         Math.abs(currentScrollTop - tap.scrollTop) <= 3 &&
         Math.abs(window.scrollY - tap.windowScrollY) <= 3
       ) {
-        setNotice('Tap a site below first');
+        showToast('Tap a site below first');
       }
       return;
     }
@@ -849,15 +865,15 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     if (start) {
       const currentScrollTop = gridContainerRef.current?.scrollTop ?? 0;
       if (
-        Math.abs(currentScrollTop - start.scrollTop) > 3 ||
-        Math.abs(window.scrollY - start.windowScrollY) > 3
+        Math.abs(currentScrollTop - start.scrollTop) > 4 ||
+        Math.abs(window.scrollY - start.windowScrollY) > 4
       ) {
         return;
       }
     }
 
     commitStroke(finalCoords);
-  }, [clearCellHoldTimer, commitStroke]);
+  }, [clearCellHoldTimer, commitStroke, showToast]);
 
   useEffect(() => {
     const onWindowUp = () => {
@@ -889,12 +905,14 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     };
   }, [cancelActiveStroke, clearCellHoldTimer, clearNameHoldTimer, clearTileHoldTimer, handleGridPointerEnd]);
 
-  const strokeKeySet = useMemo(() => {
-    const s = new Set<string>();
+  // Bitmask per rowIndex so unchanged CrewRows don't re-render during swipes
+  const rowStrokeMasks = useMemo(() => {
+    if (strokeCoords.length === 0) return new Map<number, number>();
+    const m = new Map<number, number>();
     for (const c of strokeCoords) {
-      s.add(`${c.rowIndex}:${c.colIndex}`);
+      m.set(c.rowIndex, (m.get(c.rowIndex) || 0) | (1 << c.colIndex));
     }
-    return s;
+    return m;
   }, [strokeCoords]);
 
   const handleResolvePendingConflict = (mode: 'fill-blank' | 'overwrite') => {
@@ -924,6 +942,26 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
       }
     }
     setPendingConflict(null);
+    triggerHaptic(12);
+    showToast(mode === 'overwrite' ? 'Updated filled shifts' : 'Filled blank slots', 'schedule');
+  };
+
+  const handleToastUndo = () => {
+    if (!notice?.undoKind) return;
+    if (notice.undoKind === 'tile' && lastRemovedTileRef.current) {
+      const tile = lastRemovedTileRef.current;
+      lastRemovedTileRef.current = null;
+      const low = tile.toLowerCase();
+      setHiddenBottomTiles((prev) => prev.filter((item) => item !== low));
+      onAddActiveLocation(tile);
+      setNotice({ message: `Restored "${tile}"` });
+      triggerHaptic(10);
+      return;
+    }
+    if (onUndo()) {
+      setNotice({ message: 'Undid last change' });
+      triggerHaptic(10);
+    }
   };
 
   const closeCustomCityModal = () => {
@@ -943,7 +981,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     setCustomCityDraft('');
     setShowCustomCityModal(false);
     resetBrowserZoom(false);
-    setNotice(`Saved "${clean}"`);
+    triggerHaptic(10);
+    showToast(`Saved "${clean}"`);
   };
 
   const closeAddCrewModal = () => {
@@ -959,6 +998,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     setNewCrewDraft('');
     setShowAddCrewModal(false);
     resetBrowserZoom(false);
+    triggerHaptic(10);
+    showToast(`Added ${clean}`, 'schedule');
   };
 
   const closeRenameCrewModal = () => {
@@ -974,7 +1015,8 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     onRenameEmployee(editingCrew.id, clean);
     setEditingCrew(null);
     resetBrowserZoom(false);
-    setNotice(`Renamed to "${clean}"`);
+    triggerHaptic(10);
+    showToast(`Renamed to "${clean}"`, 'schedule');
   };
 
   const handleClearWeek = () => {
@@ -984,12 +1026,13 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
     });
     setPendingConflict(null);
     setShowClearConfirm(false);
-    setNotice('Cleared entire week');
+    triggerHaptic(20);
+    showToast('Cleared entire week', 'schedule');
   };
 
   const renderSitePanel = () => (
     <div className="h-full min-h-0 flex flex-col bg-white border border-[#DCE2E8] rounded-xl overflow-hidden">
-      <div className="px-3 py-2 border-b border-[#EEF1F5] bg-[#F8FAFC] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2.5 border-b border-[#EEF1F5] bg-[#F8FAFC] flex items-center justify-between gap-2 shrink-0">
         <span className="text-xs font-extrabold text-[#1E252B] flex items-center gap-1.5">
           <MapPin className="w-3.5 h-3.5 text-[#00AEEF]" />
           <span>Active Sites ({siteGroups.length})</span>
@@ -1001,18 +1044,26 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
 
       <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#EEF1F5] no-scrollbar">
         {siteGroups.length === 0 ? (
-          <div className="p-5 text-center space-y-2.5">
-            <div className="text-xs font-bold text-[#1E252B]">No shifts assigned yet</div>
-            <p className="text-[11px] text-[#64748B]">
+          <div className="p-6 text-center space-y-2.5">
+            <div className="text-sm font-bold text-[#1E252B]">No shifts assigned yet</div>
+            <p className="text-xs text-[#64748B]">
               Pick a site below and tap or swipe on the grid to fill this week.
             </p>
+            <button
+              type="button"
+              onClick={onCopyLastWeek}
+              className="mt-1 h-10 px-4 rounded-xl bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy from last week</span>
+            </button>
           </div>
         ) : (
           siteGroups.map((site) => {
             const detail = lookupSiteDetail(site.title, siteDetails);
             return (
-              <div key={site.key} className="p-2.5 space-y-1.5">
-                <div className="flex items-baseline justify-between gap-2">
+              <div key={site.key} className="p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
                     <span
                       className={`text-xs font-extrabold uppercase ${
@@ -1021,7 +1072,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                     >
                       {site.title}
                     </span>
-                    <span className="text-[10.5px] font-mono-num text-[#64748B]">
+                    <span className="text-[11px] font-mono-num text-[#64748B]">
                       · {site.personDays}p-d · {site.workersList.length} crew
                       {detail?.postcode ? ` · ${detail.postcode}` : ''}
                     </span>
@@ -1029,58 +1080,65 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                   <button
                     type="button"
                     onClick={() => selectTile(site.title)}
-                    className="text-[10.5px] font-bold text-[#0369A1] hover:underline shrink-0"
+                    className={`h-8 px-2.5 rounded-lg text-[11px] font-bold shrink-0 border transition-colors ${
+                      armedCity.toLowerCase() === site.title.toLowerCase()
+                        ? 'bg-[#00AEEF] border-[#00AEEF] text-white'
+                        : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#0369A1] hover:border-[#00AEEF]'
+                    }`}
                   >
-                    {armedCity.toLowerCase() === site.title.toLowerCase() ? 'Armed' : 'Arm'}
+                    {armedCity.toLowerCase() === site.title.toLowerCase() ? 'Selected' : 'Select'}
                   </button>
                 </div>
 
-                <div className="flex flex-wrap gap-1">
-                  {site.workersList.map((w) => {
-                    return (
-                      <div
-                        key={w.employeeId}
-                        className="inline-flex items-center gap-1 bg-[#F8FAFC] border border-[#DCE2E8] rounded-md px-1.5 py-0.5 text-[10.5px]"
-                      >
-                        <span className="font-bold text-[#1E252B]">{w.employeeName}</span>
-                        <span className="font-mono-num text-[#64748B]">
-                          {w.shortDays.length === 5 &&
-                          w.shortDays.join(',') === 'MON,TUE,WED,THU,FRI'
-                            ? 'M–F'
-                            : w.shortDays.map((s) => s.slice(0, 2)).join(',')}
-                        </span>
-                        {!site.isNonWork && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSetWorkerSiteHelpers(
-                                w.employeeId,
-                                w.dayKeys,
-                                site.title,
-                                w.maxHelpers >= 2 ? 0 : w.maxHelpers + 1
-                              )
-                            }
-                            title="Cycle +0/+1/+2 helpers"
-                            className={`px-1 rounded font-mono-num font-bold ${
-                              w.maxHelpers > 0
-                                ? 'bg-sky-100 text-[#0369A1]'
-                                : 'text-[#64748B] hover:text-[#1E252B]'
-                            }`}
-                          >
-                            +{w.maxHelpers}
-                          </button>
-                        )}
+                <div className="flex flex-wrap gap-1.5">
+                  {site.workersList.map((w) => (
+                    <div
+                      key={w.employeeId}
+                      className="inline-flex items-center gap-1.5 bg-[#F8FAFC] border border-[#DCE2E8] rounded-lg pl-2.5 pr-1 py-1 text-[11px]"
+                    >
+                      <span className="font-bold text-[#1E252B]">{w.employeeName}</span>
+                      <span className="font-mono-num text-[#64748B]">
+                        {w.shortDays.length === 5 &&
+                        w.shortDays.join(',') === 'MON,TUE,WED,THU,FRI'
+                          ? 'M–F'
+                          : w.shortDays.map((s) => s.slice(0, 2)).join(',')}
+                      </span>
+                      {!site.isNonWork && (
                         <button
                           type="button"
-                          onClick={() => onClearWorkerFromSite(w.employeeId, w.dayKeys)}
-                          aria-label={`Remove ${w.employeeName}`}
-                          className="text-[#94A3B8] hover:text-rose-600"
+                          onClick={() => {
+                            triggerHaptic(8);
+                            onSetWorkerSiteHelpers(
+                              w.employeeId,
+                              w.dayKeys,
+                              site.title,
+                              w.maxHelpers >= 2 ? 0 : w.maxHelpers + 1
+                            );
+                          }}
+                          title="Cycle +0/+1/+2 helpers"
+                          className={`h-7 px-2 rounded-md font-mono-num font-bold transition-colors ${
+                            w.maxHelpers > 0
+                              ? 'bg-sky-100 text-[#0369A1]'
+                              : 'bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B]'
+                          }`}
                         >
-                          <X className="w-3 h-3" />
+                          +{w.maxHelpers}
                         </button>
-                      </div>
-                    );
-                  })}
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(10);
+                          onClearWorkerFromSite(w.employeeId, w.dayKeys);
+                          showToast(`Removed ${w.employeeName} from ${site.title}`, 'schedule');
+                        }}
+                        aria-label={`Remove ${w.employeeName}`}
+                        className="w-7 h-7 rounded-md inline-flex items-center justify-center text-[#94A3B8] hover:text-rose-600 hover:bg-rose-50"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             );
@@ -1091,7 +1149,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
   );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-1.5 max-w-[1260px] w-full mx-auto select-none sheet-touch-surface">
+    <div className="relative flex-1 min-h-0 flex flex-col gap-1.5 max-w-[1260px] w-full mx-auto select-none sheet-touch-surface">
       {/* Main Center Zone: 1-Screen Zero-Scroll Grid (+ Live Sites side-panel on Desktop) */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-2.5">
         {studioSubView === 'sites' ? (
@@ -1100,14 +1158,18 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
 
         {/* Zero-Scroll 7-Day Crew Radar Grid */}
         <section
-          className={`h-full min-h-0 flex flex-col bg-white border border-[#DCE2E8] rounded-xl overflow-hidden ${
-            studioSubView === 'sites' ? 'hidden lg:flex' : 'flex'
-          }`}
+          className={`h-full min-h-0 flex flex-col bg-white rounded-xl overflow-hidden transition-shadow ${
+            armedCity
+              ? isEraser
+                ? 'border-2 border-rose-400 shadow-xs'
+                : 'border-2 border-[#00AEEF] shadow-xs'
+              : 'border border-[#DCE2E8]'
+          } ${studioSubView === 'sites' ? 'hidden lg:flex' : 'flex'}`}
         >
           {/* 7-Day Header + Headcount Totals */}
           <div className="flex items-stretch border-b border-[#CFD7DF] shrink-0 bg-[#343E46] text-white">
-            <div className="w-[74px] sm:w-[118px] shrink-0 px-2 py-1 flex items-center justify-between border-r border-[#47535D]">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/85">
+            <div className="w-[78px] sm:w-[122px] shrink-0 px-1.5 sm:px-2 py-1 flex items-center justify-between border-r border-[#47535D]">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white/85 pl-0.5">
                 CREW
               </span>
               <button
@@ -1115,9 +1177,9 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                 onClick={() => setShowAddCrewModal(true)}
                 title="Add extra crew"
                 aria-label="Add extra crew"
-                className="w-5 h-5 rounded bg-white/12 hover:bg-white/25 text-white flex items-center justify-center"
+                className="w-7 h-7 rounded-md bg-white/15 hover:bg-white/25 active:bg-white/30 text-white flex items-center justify-center"
               >
-                <UserPlus className="w-3 h-3" />
+                <UserPlus className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -1135,7 +1197,7 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
                     {day.shortDay}
                   </span>
                   <span
-                    className={`text-[10px] sm:text-[11px] font-mono-num font-bold leading-tight mt-0.5 ${
+                    className={`text-[10.5px] sm:text-[11px] font-mono-num font-bold leading-tight mt-0.5 ${
                       isWeekend ? 'text-emerald-200' : 'text-[#7DD3FC]'
                     }`}
                   >
@@ -1163,111 +1225,23 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
             }}
             className="flex-1 min-h-0 grid divide-y divide-[#EEF1F5] overflow-y-auto no-scrollbar select-none"
           >
-            {schedule.employees.map((emp, rowIndex) => {
-              const hasAlert = alertSet.has(emp.id);
-
-              return (
-                <div
-                  key={emp.id}
-                  className="flex items-stretch min-h-[34px]"
-                >
-                  {/* Crew Name Button (Tap to fill Mon–Fri, hold 2s to rename) */}
-                  <button
-                    type="button"
-                    onPointerDown={(e) => handleCrewPointerDown(emp.id, emp.name, e)}
-                    onPointerMove={handleCrewPointerMove}
-                    onPointerUp={clearNameHoldTimer}
-                    onPointerCancel={clearNameHoldTimer}
-                    onPointerLeave={clearNameHoldTimer}
-                    onContextMenu={(e) => e.preventDefault()}
-                    onClick={() => {
-                      if (suppressNextNameClickRef.current) {
-                        suppressNextNameClickRef.current = false;
-                        return;
-                      }
-                      handleWorkerNameTap(emp.id, emp.name);
-                    }}
-                    title={`Tap ${emp.name} to fill Mon–Fri • Hold 2s to rename`}
-                    className="w-[74px] sm:w-[118px] shrink-0 px-1.5 sm:px-2.5 bg-[#F8FAFC] hover:bg-sky-50 border-r border-[#DCE2E8] flex flex-col justify-center text-left transition-colors select-none"
-                  >
-                    <div className="flex items-center justify-between gap-1 w-full">
-                      <span className="text-[10.5px] sm:text-xs font-extrabold text-[#1E252B] truncate leading-tight">
-                        {emp.name}
-                      </span>
-                      {emp.isExtra && (
-                        <span
-                          role="button"
-                          tabIndex={-1}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveExtraEmployee(emp.id);
-                          }}
-                          className="text-[#94A3B8] hover:text-rose-600 shrink-0"
-                          title={`Remove ${emp.name}`}
-                        >
-                          <X className="w-3 h-3" />
-                        </span>
-                      )}
-                    </div>
-                    {hasAlert && (
-                      <div className="flex items-center gap-1.5 text-[9px] font-mono-num leading-none mt-0.5">
-                        <span className="text-amber-800 font-extrabold">7d!</span>
-                      </div>
-                    )}
-                  </button>
-
-                  {/* 7 Interactive Tap / Swipe-Paint Day Cells (Hold 2s to erase filled cell) */}
-                  <div className="flex-1 grid grid-cols-7 gap-[3px] p-[3px] bg-white">
-                    {days.map((day, colIndex) => {
-                      const k = makeCellKey(emp.id, day.key);
-                      const rawVal = (schedule.cells[k] || '').trim();
-                      const isWeekend = day.shortDay === 'SAT' || day.shortDay === 'SUN';
-                      const isStroke = strokeKeySet.has(`${rowIndex}:${colIndex}`);
-                      const { label, helpers: cellHelpers } = formatMicroLabel(rawVal);
-                      const tone = rawVal ? getCellToneClass(rawVal) : '';
-
-                      return (
-                        <div
-                          key={day.key}
-                          data-studio-row={rowIndex}
-                          data-studio-col={colIndex}
-                          onPointerDown={(e) => handleGridPointerDown(rowIndex, colIndex, e)}
-                          onContextMenu={(e) => e.preventDefault()}
-                          title={`${emp.name} ${day.shortDay}: ${rawVal || 'Open'}`}
-                          className={`relative rounded-md border flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden select-none ${
-                            isStroke
-                              ? 'ring-2 ring-[#00AEEF] border-[#00AEEF] bg-sky-100/80'
-                              : rawVal
-                                ? tone
-                                : isWeekend
-                                  ? 'bg-emerald-50/75 border-[#B8DCC7] text-[#2C4B3E]/45 hover:border-[#2C4B3E]'
-                                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#CBD5E1] hover:border-[#00AEEF]'
-                          }`}
-                        >
-                          {rawVal ? (
-                            <>
-                              <span className="text-[9.5px] sm:text-[11px] font-extrabold leading-none tracking-tight truncate max-w-full px-0.5">
-                                {label}
-                              </span>
-                              {cellHelpers > 0 && (
-                                <span className="flex items-center gap-0.5 text-[8px] font-mono-num font-bold leading-none mt-0.5 opacity-90">
-                                  <span>+{cellHelpers}</span>
-                                </span>
-                              )}
-                            </>
-                          ) : (
-                            <span className="text-[9px] font-semibold leading-none opacity-60">
-                              ·
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+            {schedule.employees.map((emp, rowIndex) => (
+              <CrewRow
+                key={emp.id}
+                emp={emp}
+                rowIndex={rowIndex}
+                days={days}
+                cells={schedule.cells}
+                hasAlert={alertSet.has(emp.id)}
+                strokeColMask={rowStrokeMasks.get(rowIndex) || 0}
+                onCrewPointerDown={handleCrewPointerDown}
+                onCrewPointerMove={handleCrewPointerMove}
+                onCrewPointerClear={clearNameHoldTimer}
+                onCrewClick={handleCrewClick}
+                onRemoveExtraEmployee={onRemoveExtraEmployee}
+                onCellPointerDown={handleGridPointerDown}
+              />
+            ))}
           </div>
         </section>
 
@@ -1275,31 +1249,31 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
         <aside className="hidden lg:block h-full min-h-0">{renderSitePanel()}</aside>
       </div>
 
-      {/* Inline Conflict / Clear Week Confirm / Feedback Bar */}
+      {/* Inline Conflict / Clear Week Confirm / Active Tool / Feedback Bar */}
       {showClearConfirm ? (
-        <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
+        <div className="shrink-0 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
           <span className="font-bold text-rose-900 truncate">Clear entire week?</span>
           <div className="flex items-center gap-1.5 ml-auto shrink-0">
             <button
               type="button"
               onClick={handleClearWeek}
-              className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold whitespace-nowrap"
+              className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold whitespace-nowrap"
             >
               Clear Week
             </button>
             <button
               type="button"
               onClick={() => setShowClearConfirm(false)}
-              className="h-7 px-2.5 rounded-lg bg-white border border-[#DCE2E8] text-[11px] font-semibold text-[#475569]"
+              className="h-9 px-3 rounded-lg bg-white border border-[#DCE2E8] text-xs font-semibold text-[#475569]"
             >
               Cancel
             </button>
           </div>
         </div>
       ) : pendingConflict ? (
-        <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="shrink-0 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-amber-950 flex items-center gap-1.5 truncate">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
             <span className="truncate">{pendingConflict.title}</span>
           </span>
           <div className="flex items-center gap-1.5 ml-auto shrink-0">
@@ -1307,124 +1281,263 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               <button
                 type="button"
                 onClick={() => handleResolvePendingConflict('fill-blank')}
-                className="h-7 px-2.5 rounded-lg bg-[#00AEEF] text-white text-[11px] font-bold whitespace-nowrap"
+                className="h-9 px-3 rounded-lg bg-[#00AEEF] text-white text-xs font-bold whitespace-nowrap"
               >
-                Fill {pendingConflict.blankCount} Blanks
+                Fill {pendingConflict.blankCount}
               </button>
             )}
             <button
               type="button"
               onClick={() => handleResolvePendingConflict('overwrite')}
-              className="h-7 px-2.5 rounded-lg bg-[#343E46] text-white text-[11px] font-bold whitespace-nowrap"
+              className="h-9 px-3 rounded-lg bg-[#343E46] text-white text-xs font-bold whitespace-nowrap"
             >
-              Overwrite All
+              Overwrite
             </button>
             <button
               type="button"
               onClick={() => setPendingConflict(null)}
-              className="h-7 px-2 rounded-lg bg-white border border-[#DCE2E8] text-[11px] font-semibold text-[#475569]"
+              className="h-9 px-2.5 rounded-lg bg-white border border-[#DCE2E8] text-xs font-semibold text-[#475569]"
             >
               Cancel
             </button>
           </div>
         </div>
       ) : notice ? (
-        <div className="shrink-0 px-3 py-1 rounded-lg bg-[#343E46] text-white text-[11px] font-semibold flex items-center justify-between gap-2">
-          <span className="truncate">{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="text-white/70">
-            <X className="w-3 h-3" />
+        <div className="shrink-0 px-3 py-1.5 rounded-xl bg-[#343E46] text-white text-xs font-semibold flex items-center justify-between gap-2">
+          <span className="truncate">{notice.message}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {notice.undoKind && (
+              <button
+                type="button"
+                onClick={handleToastUndo}
+                className="h-7 px-2.5 rounded-md bg-[#00AEEF] hover:bg-[#0099D4] text-white text-[11px] font-extrabold inline-flex items-center gap-1"
+              >
+                <Undo2 className="w-3 h-3" />
+                <span>Undo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss message"
+              className="p-1 text-white/70 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : armedCity ? (
+        <div
+          className={`shrink-0 px-3 py-1 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+            isEraser
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-sky-50 border-sky-200 text-[#0369A1]'
+          }`}
+        >
+          <span className="truncate">
+            {isEraser
+              ? 'Eraser active · tap or swipe to clear'
+              : `Selected: ${armedCity} · tap or swipe days`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setArmedCity('')}
+            className="h-6 px-2 rounded-md bg-white/90 border border-current/20 text-[10.5px] font-extrabold shrink-0"
+          >
+            Done
           </button>
         </div>
       ) : null}
 
-      {/* Bottom Thumb Zone: City Palette */}
-      <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2">
-        {/* Thumb City Palette (horizontal carousel — zero vertical expansion) */}
-        <div
-          onScroll={clearTileHoldTimer}
-          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar touch-pan-x"
-        >
-          <button
-            type="button"
-            onClick={() => setShowCustomCityModal(true)}
-            className="h-9 px-2 sm:px-2.5 rounded-lg border border-[#00AEEF] bg-[#00AEEF] hover:bg-[#0099D4] text-xs font-bold text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Site</span>
-          </button>
-
-          {thumbTiles.map((tile) => {
-            const active = !isEraser && armedCity.toLowerCase() === tile.toLowerCase();
-            const isOff = NON_WORK_KEYS.has(tile.toUpperCase());
-            return (
+      {/* Popover Quick Actions Menu (keeps Clear Week safe from accidental thumb taps) */}
+      {showMoreMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setShowMoreMenu(false)}
+            aria-hidden="true"
+          />
+          <div className="absolute right-0 bottom-[62px] z-50 w-[210px] bg-white border border-[#DCE2E8] rounded-xl shadow-xl overflow-hidden py-1">
+            {canRedo && (
               <button
-                key={tile}
                 type="button"
-                onPointerDown={(e) => handleTilePointerDown(tile, isOff, e)}
-                onPointerMove={handleTilePointerMove}
-                onPointerUp={clearTileHoldTimer}
-                onPointerCancel={clearTileHoldTimer}
-                onPointerLeave={clearTileHoldTimer}
-                onContextMenu={(e) => e.preventDefault()}
                 onClick={() => {
-                  if (suppressNextTileClickRef.current) {
-                    suppressNextTileClickRef.current = false;
-                    return;
-                  }
-                  selectTile(tile);
+                  setShowMoreMenu(false);
+                  if (onRedo()) showToast('Redid change');
                 }}
-                title={isOff ? tile : `Tap to select ${tile} • Hold to delete`}
-                className={`h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors select-none ${
-                  active
-                    ? isOff
-                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                      : 'bg-[#00AEEF] border-[#00AEEF] text-white shadow-xs'
-                    : isOff
-                      ? 'bg-white border-rose-200 text-rose-600 hover:border-rose-400'
-                      : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
-                }`}
+                className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs font-bold text-[#1E252B] hover:bg-slate-50 active:bg-slate-100"
               >
-                {tile}
+                <Redo2 className="w-4 h-4 text-[#00AEEF]" />
+                <span>Redo change</span>
               </button>
-            );
-          })}
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                setShowAddCrewModal(true);
+              }}
+              className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs font-bold text-[#1E252B] hover:bg-slate-50 active:bg-slate-100"
+            >
+              <UserPlus className="w-4 h-4 text-[#00AEEF]" />
+              <span>Add extra crew</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                onCopyLastWeek();
+              }}
+              className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs font-bold text-[#1E252B] hover:bg-slate-50 active:bg-slate-100"
+            >
+              <Copy className="w-4 h-4 text-[#0369A1]" />
+              <span>Copy from last week</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                onShareWhatsApp();
+              }}
+              className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs font-bold text-[#1E252B] hover:bg-slate-50 active:bg-slate-100"
+            >
+              <MessageSquare className="w-4 h-4 text-emerald-600" />
+              <span>WhatsApp summary</span>
+            </button>
+            <div className="my-1 border-t border-[#EEF1F5]" />
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                setShowClearConfirm(true);
+              }}
+              className="w-full h-11 px-3.5 flex items-center gap-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50 active:bg-rose-100"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Clear entire week</span>
+            </button>
+          </div>
+        </>
+      )}
 
+      {/* Bottom Thumb Dock: Pinned +Site (left), Scrollable Cities (center), Pinned Undo/Erase/More (right) */}
+      <section className="shrink-0 bg-white border border-[#DCE2E8] rounded-xl p-1.5 sm:p-2">
+        <div className="flex items-center gap-1.5">
+          {/* Pinned Left: + Site */}
           <button
             type="button"
-            onClick={() => selectTile(ERASER_VALUE)}
-            className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-              isEraser
-                ? 'bg-rose-600 border-rose-600 text-white'
-                : 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100'
-            }`}
+            onClick={() => {
+              setShowMoreMenu(false);
+              setShowCustomCityModal(true);
+            }}
+            aria-label="Add site"
+            className="h-10 px-2.5 sm:px-3 rounded-lg border border-[#00AEEF] bg-[#00AEEF] hover:bg-[#0099D4] active:scale-[0.97] text-xs font-bold text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-transform"
           >
-            <Eraser className="w-3.5 h-3.5" />
-            <span>Erase</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="hidden xs:inline sm:inline">Site</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowClearConfirm((v) => !v)}
-            title="Clear entire week"
-            className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-              showClearConfirm
-                ? 'bg-rose-600 border-rose-600 text-white'
-                : 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100'
-            }`}
+          {/* Scrollable Middle: Sites & OFF */}
+          <div
+            onScroll={clearTileHoldTimer}
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x px-0.5"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Clear</span>
-          </button>
+            {thumbTiles.map((tile) => {
+              const active = !isEraser && armedCity.toLowerCase() === tile.toLowerCase();
+              const isOff = NON_WORK_KEYS.has(tile.toUpperCase());
+              return (
+                <button
+                  key={tile}
+                  type="button"
+                  onPointerDown={(e) => handleTilePointerDown(tile, isOff, e)}
+                  onPointerMove={handleTilePointerMove}
+                  onPointerUp={clearTileHoldTimer}
+                  onPointerCancel={clearTileHoldTimer}
+                  onPointerLeave={clearTileHoldTimer}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (suppressNextTileClickRef.current) {
+                      suppressNextTileClickRef.current = false;
+                      return;
+                    }
+                    selectTile(tile);
+                  }}
+                  title={isOff ? tile : `Tap to select ${tile} • Hold to remove`}
+                  className={`h-10 px-3 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors active:scale-[0.97] select-none ${
+                    active
+                      ? isOff
+                        ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                        : 'bg-[#00AEEF] border-[#00AEEF] text-white shadow-xs'
+                      : isOff
+                        ? 'bg-white border-rose-200 text-rose-600 hover:border-rose-400'
+                        : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF]'
+                  }`}
+                >
+                  {tile}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Pinned Right: Undo, Erase, More */}
+          <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-[#EEF1F5]">
+            <button
+              type="button"
+              onClick={() => {
+                setShowMoreMenu(false);
+                if (onUndo()) {
+                  triggerHaptic(10);
+                  showToast('Undid last change');
+                }
+              }}
+              disabled={!canUndo}
+              title="Undo last change"
+              aria-label="Undo"
+              className={`h-10 w-10 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors ${
+                canUndo
+                  ? 'bg-[#F8FAFC] border-[#DCE2E8] text-[#1E252B] hover:border-[#00AEEF] active:bg-slate-100'
+                  : 'bg-[#F8FAFC] border-[#EEF1F5] text-[#CBD5E1] cursor-not-allowed'
+              }`}
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectTile(ERASER_VALUE)}
+              title="Erase tool"
+              aria-label="Erase tool"
+              className={`h-10 w-10 sm:w-auto sm:px-3 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors active:scale-[0.97] ${
+                isEraser
+                  ? 'bg-rose-600 border-rose-600 text-white'
+                  : 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100'
+              }`}
+            >
+              <Eraser className="w-4 h-4" />
+              <span className="hidden sm:inline">Erase</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((v) => !v)}
+              aria-expanded={showMoreMenu}
+              aria-label="More actions"
+              title="More actions"
+              className={`h-10 w-10 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors ${
+                showMoreMenu
+                  ? 'bg-[#343E46] border-[#343E46] text-white'
+                  : 'bg-[#F8FAFC] border-[#DCE2E8] text-[#475569] hover:border-[#00AEEF]'
+              }`}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </section>
 
-      {/* Simple 1-Line Card for Adding a City (centered in visual viewport above keyboard) */}
+      {/* Modals use ViewportModal so visualViewport only listens when open */}
       {showCustomCityModal && (
-        <div
-          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
-          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
-          onClick={closeCustomCityModal}
-        >
+        <ViewportModal onClose={closeCustomCityModal}>
           <form
             onSubmit={handleSubmitCustomCity}
             onClick={(e) => e.stopPropagation()}
@@ -1436,11 +1549,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               onChange={(e) => setCustomCityDraft(e.target.value)}
               placeholder="Site name..."
               autoFocus
-              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-semibold text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+              className="flex-1 min-w-0 h-11 px-3 rounded-lg border border-[#DCE2E8] text-base font-semibold text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
             />
             <button
               type="submit"
-              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+              className="h-11 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
             >
               Save
             </button>
@@ -1448,21 +1561,16 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               type="button"
               onClick={closeCustomCityModal}
               aria-label="Close"
-              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+              className="h-11 w-10 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </form>
-        </div>
+        </ViewportModal>
       )}
 
-      {/* Simple 1-Line Card for Adding Extra Crew (centered in visual viewport above keyboard) */}
       {showAddCrewModal && (
-        <div
-          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
-          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
-          onClick={closeAddCrewModal}
-        >
+        <ViewportModal onClose={closeAddCrewModal}>
           <form
             onSubmit={handleSubmitAddCrew}
             onClick={(e) => e.stopPropagation()}
@@ -1474,11 +1582,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               onChange={(e) => setNewCrewDraft(e.target.value)}
               placeholder="Crew name..."
               autoFocus
-              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+              className="flex-1 min-w-0 h-11 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
             />
             <button
               type="submit"
-              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+              className="h-11 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
             >
               Save
             </button>
@@ -1486,21 +1594,16 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               type="button"
               onClick={closeAddCrewModal}
               aria-label="Close"
-              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+              className="h-11 w-10 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </form>
-        </div>
+        </ViewportModal>
       )}
 
-      {/* Simple 1-Line Card for Renaming Crew (2s long-press, centered above keyboard) */}
       {editingCrew && (
-        <div
-          style={{ top: `${viewport.offsetTop}px`, height: `${viewport.height}px` }}
-          className="fixed left-0 right-0 z-50 bg-slate-900/25 flex items-center justify-center px-3"
-          onClick={closeRenameCrewModal}
-        >
+        <ViewportModal onClose={closeRenameCrewModal}>
           <form
             onSubmit={handleSubmitRenameCrew}
             onClick={(e) => e.stopPropagation()}
@@ -1514,11 +1617,11 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               }
               placeholder="Crew name..."
               autoFocus
-              className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
+              className="flex-1 min-w-0 h-11 px-3 rounded-lg border border-[#DCE2E8] text-base font-bold uppercase text-[#1E252B] focus:border-[#00AEEF] focus:outline-none"
             />
             <button
               type="submit"
-              className="h-10 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
+              className="h-11 px-4 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold whitespace-nowrap shrink-0"
             >
               Save
             </button>
@@ -1526,12 +1629,12 @@ export const DispatchStudioView: React.FC<DispatchStudioViewProps> = React.memo(
               type="button"
               onClick={closeRenameCrewModal}
               aria-label="Close"
-              className="h-10 w-9 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
+              className="h-11 w-10 rounded-lg border border-[#E2E8F0] text-[#64748B] hover:text-[#1E252B] flex items-center justify-center shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </form>
-        </div>
+        </ViewportModal>
       )}
     </div>
   );

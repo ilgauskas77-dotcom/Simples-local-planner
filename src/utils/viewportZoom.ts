@@ -8,13 +8,12 @@ interface ViewportSnapshot {
   height: number;
 }
 
-const LOCKED_VIEWPORT_CONTENT =
-  'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual';
+const VIEWPORT_CONTENT =
+  'width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-visual';
 
 /**
- * Blocks Safari WebKit pinch gestures (gesturestart/change/end) and desktop Ctrl+wheel zoom
- * WITHOUT attaching blocking non-passive touchstart/touchmove listeners that can freeze
- * mobile scrolling or swallow pointerup events.
+ * Ensures viewport meta supports safe-area insets and keyboard resizing
+ * while allowing accessibility pinch-zoom for small screens.
  */
 export function lockPinchZoomGestures(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -22,59 +21,36 @@ export function lockPinchZoomGestures(): () => void {
   }
 
   const meta = document.querySelector('meta[name="viewport"]');
-  if (meta) {
-    meta.setAttribute('content', LOCKED_VIEWPORT_CONTENT);
+  if (meta && meta.getAttribute('content') !== VIEWPORT_CONTENT) {
+    meta.setAttribute('content', VIEWPORT_CONTENT);
   }
 
-  const preventGesture = (e: Event) => {
-    e.preventDefault();
-  };
-
-  const preventCtrlWheel = (e: WheelEvent) => {
-    if (e.ctrlKey) {
-      e.preventDefault();
-    }
-  };
-
-  document.addEventListener('gesturestart', preventGesture, { passive: false });
-  document.addEventListener('gesturechange', preventGesture, { passive: false });
-  document.addEventListener('gestureend', preventGesture, { passive: false });
-  document.addEventListener('wheel', preventCtrlWheel, { passive: false });
-
-  return () => {
-    document.removeEventListener('gesturestart', preventGesture);
-    document.removeEventListener('gesturechange', preventGesture);
-    document.removeEventListener('gestureend', preventGesture);
-    document.removeEventListener('wheel', preventCtrlWheel);
-  };
+  return () => {};
 }
 
 /**
- * Ensures the viewport meta stays locked to 1.0 and resets horizontal/vertical scroll positions if needed.
+ * Resets horizontal/vertical drift after modals or week switches without locking zoom.
  */
 export function resetBrowserZoom(resetSheetScroll = false): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-
-  const meta = document.querySelector('meta[name="viewport"]');
-  if (meta) {
-    const vvScale = window.visualViewport?.scale ?? 1;
-    if (vvScale > 1.02) {
-      meta.setAttribute(
-        'content',
-        'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.01, user-scalable=no, viewport-fit=cover'
-      );
-      window.requestAnimationFrame(() => {
-        meta.setAttribute('content', LOCKED_VIEWPORT_CONTENT);
-      });
-    } else if (meta.getAttribute('content') !== LOCKED_VIEWPORT_CONTENT) {
-      meta.setAttribute('content', LOCKED_VIEWPORT_CONTENT);
-    }
-  }
 
   if (resetSheetScroll) {
     window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
   } else if (window.scrollX !== 0) {
     window.scrollTo({ left: 0, top: window.scrollY, behavior: 'auto' });
+  }
+}
+
+/**
+ * Triggers subtle mobile haptic feedback when supported by the device.
+ */
+export function triggerHaptic(durationMs = 15): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(durationMs);
+    }
+  } catch {
+    // Ignore unsupported or blocked vibrate calls
   }
 }
 
@@ -92,10 +68,11 @@ function readVisualViewport(): ViewportSnapshot {
   };
 }
 
-export function useVisualViewport(): ViewportSnapshot {
+export function useVisualViewport(enabled = true): ViewportSnapshot {
   const [snapshot, setSnapshot] = useState<ViewportSnapshot>(readVisualViewport);
 
   useEffect(() => {
+    if (!enabled) return;
     let rafId: number | null = null;
 
     const commit = () => {
@@ -132,7 +109,7 @@ export function useVisualViewport(): ViewportSnapshot {
       vv?.removeEventListener('scroll', scheduleUpdate);
       window.removeEventListener('resize', scheduleUpdate);
     };
-  }, []);
+  }, [enabled]);
 
   return snapshot;
 }

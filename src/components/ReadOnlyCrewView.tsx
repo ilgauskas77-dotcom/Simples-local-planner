@@ -3,7 +3,9 @@ import {
   AlertCircle,
   Check,
   Copy,
+  ExternalLink,
   MapPin,
+  Phone,
   RefreshCw,
   User,
   Users,
@@ -22,6 +24,19 @@ import {
 interface ReadOnlyCrewViewProps {
   shareToken: string;
   onExitToSignIn: () => void;
+}
+
+function extractPhoneHref(contact?: string): string | null {
+  if (!contact) return null;
+  const match = contact.match(/(\+?\d[\d\s()-]{6,}\d)/);
+  if (!match) return null;
+  const digits = match[1].replace(/[^\d+]/g, '');
+  return digits.length >= 7 ? `tel:${digits}` : null;
+}
+
+function buildMapsUrl(siteName: string, postcode?: string): string {
+  const query = postcode ? `${postcode}, UK` : siteName.replace(/\s*\+\d+.*$/, '').trim();
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
 export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
@@ -55,10 +70,7 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shareToken]);
 
-  const days = useMemo(
-    () => (data ? getWeekDays(data.weekStart) : []),
-    [data]
-  );
+  const days = useMemo(() => (data ? getWeekDays(data.weekStart) : []), [data]);
 
   const filteredEmployees = useMemo(() => {
     if (!data) return [];
@@ -76,11 +88,13 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
     }
   };
 
+  const selectedPhoneHref = extractPhoneHref(selectedSite?.detail?.contact);
+
   return (
     <div className="min-h-screen bg-[#EEF1F5] flex flex-col">
-      <header className="bg-[#343E46] text-white px-4 py-3 border-b border-[#47535D] shadow-sm">
-        <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <header className="bg-[#343E46] text-white px-3 sm:px-4 py-3 border-b border-[#47535D] shadow-sm">
+        <div className="max-w-[1100px] mx-auto flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/apple-touch-icon.png?v=4"
               alt="Simples"
@@ -88,37 +102,38 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
             />
             <div className="min-w-0">
               <div className="text-sm font-extrabold truncate uppercase tracking-tight">
-                Simples · Read-Only
+                Simples · Crew View
               </div>
               <div className="text-[11px] text-[#7DD3FC] font-semibold truncate">
                 {data
-                  ? `Week commencing ${formatWeekCommencing(data.weekStart)}`
+                  ? `w/c ${formatWeekCommencing(data.weekStart)}`
                   : 'Loading schedule...'}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void load()}
-              className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+              aria-label="Refresh schedule"
+              className="h-10 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
             <button
               type="button"
               onClick={onExitToSignIn}
-              className="h-8 px-2.5 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold transition-colors"
+              className="h-10 px-3 rounded-lg bg-[#00AEEF] hover:bg-[#0099D4] text-white text-xs font-bold transition-colors whitespace-nowrap"
             >
-              Manager Sign In
+              Open Editor
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 px-3 sm:px-6 py-4 max-w-[1100px] w-full mx-auto space-y-3">
+      <main className="flex-1 px-2.5 sm:px-6 py-3 sm:py-4 max-w-[1100px] w-full mx-auto space-y-3">
         {loading && !data ? (
           <div className="bg-white rounded-2xl border border-[#DCE2E8] p-8 text-center text-sm font-semibold text-[#64748B]">
             Loading weekly crew schedule...
@@ -130,33 +145,33 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
             <button
               type="button"
               onClick={onExitToSignIn}
-              className="h-9 px-4 rounded-xl bg-[#343E46] text-white text-xs font-bold"
+              className="h-10 px-4 rounded-xl bg-[#343E46] text-white text-xs font-bold"
             >
-              Go to Manager Sign In
+              Back to Schedule
             </button>
           </div>
         ) : data ? (
           <>
             {/* Worker Quick Filter */}
-            <div className="bg-white rounded-xl border border-[#DCE2E8] p-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <div className="bg-white rounded-xl border border-[#DCE2E8] p-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setSelectedEmpId('all')}
-                className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors ${
+                className={`h-10 px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors ${
                   selectedEmpId === 'all'
                     ? 'bg-[#343E46] text-white'
                     : 'bg-[#F8FAFC] text-[#475569] hover:text-[#1E252B] border border-[#E2E8F0]'
                 }`}
               >
                 <Users className="w-3.5 h-3.5" />
-                <span>All Crew ({data.employees.length})</span>
+                <span>All ({data.employees.length})</span>
               </button>
               {data.employees.map((emp) => (
                 <button
                   key={emp.id}
                   type="button"
                   onClick={() => setSelectedEmpId(emp.id)}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold uppercase flex items-center gap-1 shrink-0 transition-colors ${
+                  className={`h-10 px-3 rounded-lg text-xs font-bold uppercase flex items-center gap-1 shrink-0 transition-colors ${
                     selectedEmpId === emp.id
                       ? 'bg-[#00AEEF] text-white'
                       : 'bg-[#F8FAFC] text-[#1E252B] hover:border-[#00AEEF] border border-[#E2E8F0]'
@@ -168,79 +183,175 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
               ))}
             </div>
 
-            {/* Site Detail Drawer when a location cell is tapped */}
+            {/* Site Detail Card with Copy Postcode, Maps, and Tap-to-Call */}
             {selectedSite && (
-              <div className="bg-white rounded-xl border-2 border-[#00AEEF] p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-[#00AEEF] shrink-0" />
-                    <span className="text-sm font-extrabold text-[#1E252B]">
-                      {selectedSite.name}
-                    </span>
+              <div className="bg-white rounded-xl border-2 border-[#00AEEF] p-3.5 shadow-sm space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-[#00AEEF] shrink-0" />
+                      <span className="text-sm font-extrabold text-[#1E252B]">
+                        {selectedSite.name}
+                      </span>
+                    </div>
+                    {selectedSite.detail ? (
+                      <div className="text-xs text-[#475569] space-y-0.5">
+                        {selectedSite.detail.postcode && (
+                          <div>
+                            Postcode:{' '}
+                            <strong className="text-[#1E252B] font-mono-num">
+                              {selectedSite.detail.postcode}
+                            </strong>
+                          </div>
+                        )}
+                        {selectedSite.detail.contact && (
+                          <div>
+                            Contact:{' '}
+                            <strong className="text-[#1E252B]">
+                              {selectedSite.detail.contact}
+                            </strong>
+                          </div>
+                        )}
+                        {selectedSite.detail.notes && (
+                          <div>Note: {selectedSite.detail.notes}</div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-[#64748B]">
+                        No postcode or site notes saved for this location yet.
+                      </div>
+                    )}
                   </div>
-                  {selectedSite.detail ? (
-                    <div className="text-xs text-[#475569] flex flex-wrap gap-x-4 gap-y-1">
-                      {selectedSite.detail.postcode && (
-                        <span>
-                          Postcode:{' '}
-                          <strong className="text-[#1E252B] font-mono-num">
-                            {selectedSite.detail.postcode}
-                          </strong>
-                        </span>
-                      )}
-                      {selectedSite.detail.contact && (
-                        <span>
-                          Contact: <strong className="text-[#1E252B]">{selectedSite.detail.contact}</strong>
-                        </span>
-                      )}
-                      {selectedSite.detail.notes && (
-                        <span>Note: {selectedSite.detail.notes}</span>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-[#64748B]">
-                      No postcode or site notes saved for this location yet.
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSite(null)}
+                    className="h-9 px-3 rounded-lg border border-[#DCE2E8] text-xs font-semibold text-[#64748B] shrink-0"
+                  >
+                    Close
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap gap-2">
                   {selectedSite.detail?.postcode && (
                     <button
                       type="button"
                       onClick={() => void handleCopyPostcode(selectedSite.detail!.postcode!)}
-                      className="h-8 px-3 rounded-lg bg-[#00AEEF] text-white text-xs font-bold flex items-center gap-1.5"
+                      className="h-10 px-3.5 rounded-lg bg-[#00AEEF] text-white text-xs font-bold inline-flex items-center gap-1.5"
                     >
                       {copiedPostcode ? (
                         <>
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-4 h-4" />
                           <span>Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-4 h-4" />
                           <span>Copy Postcode</span>
                         </>
                       )}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSite(null)}
-                    className="h-8 px-2.5 rounded-lg border border-[#DCE2E8] text-xs font-semibold text-[#64748B]"
+
+                  <a
+                    href={buildMapsUrl(selectedSite.name, selectedSite.detail?.postcode)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-10 px-3.5 rounded-lg border border-[#DCE2E8] bg-[#F8FAFC] hover:bg-slate-100 text-[#1E252B] text-xs font-bold inline-flex items-center gap-1.5"
                   >
-                    Close
-                  </button>
+                    <ExternalLink className="w-3.5 h-3.5 text-[#00AEEF]" />
+                    <span>Open in Maps</span>
+                  </a>
+
+                  {selectedPhoneHref && (
+                    <a
+                      href={selectedPhoneHref}
+                      className="h-10 px-3.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Call Site</span>
+                    </a>
+                  )}
                 </div>
               </div>
             )}
 
-            {/* Schedule Sheet */}
-            <div className="bg-white border border-[#DCE2E8] shadow-md overflow-hidden rounded-xl">
+            {/* Mobile Vertical Cards (zero horizontal scrolling on phones) */}
+            <div className="md:hidden space-y-2.5">
+              {filteredEmployees.map((emp) => (
+                <section
+                  key={emp.id}
+                  className="bg-white border border-[#DCE2E8] rounded-xl overflow-hidden shadow-xs"
+                >
+                  <div className="px-3.5 py-2.5 bg-[#343E46] text-white flex items-center justify-between">
+                    <span className="text-xs font-extrabold uppercase tracking-wide">
+                      {emp.name}
+                    </span>
+                    <span className="text-[10.5px] font-mono-num text-white/75">
+                      w/c {formatWeekCommencing(data.weekStart)}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-[#EEF1F5]">
+                    {days.map((day) => {
+                      const key = makeCellKey(emp.id, day.key);
+                      const val = (data.cells[key] || '').trim();
+                      const tone = getCellToneClass(val);
+                      const isWeekend =
+                        day.shortDay.toUpperCase() === 'SAT' ||
+                        day.shortDay.toUpperCase() === 'SUN';
+                      const detail = val ? lookupSiteDetail(val, data.siteDetails) : undefined;
+
+                      return (
+                        <div
+                          key={day.key}
+                          className={`flex items-center justify-between gap-3 px-3.5 min-h-[46px] ${
+                            val ? tone : isWeekend ? 'bg-emerald-50/55' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-baseline gap-2 shrink-0">
+                            <span
+                              className={`text-xs font-extrabold w-9 ${
+                                isWeekend ? 'text-[#2C4B3E]' : 'text-[#475569]'
+                              }`}
+                            >
+                              {day.shortDay}
+                            </span>
+                            <span className="text-[11px] font-mono-num text-[#64748B]">
+                              {day.dateLabel}
+                            </span>
+                          </div>
+
+                          {val ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSite({ name: val, detail })}
+                              className="flex-1 min-w-0 py-2 flex items-center justify-end gap-1.5 text-right"
+                            >
+                              <span className="text-sm font-bold truncate">
+                                {formatUkCityShort(val)}
+                              </span>
+                              <MapPin
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  detail?.postcode ? 'text-[#00AEEF]' : 'opacity-35'
+                                }`}
+                              />
+                            </button>
+                          ) : (
+                            <span className="text-xs text-[#94A3B8] font-medium">—</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+
+            {/* Tablet / Desktop Table View */}
+            <div className="hidden md:block bg-white border border-[#DCE2E8] shadow-md overflow-hidden rounded-xl">
               <div className="h-[5px] w-full bg-[#00AEEF]" />
-              <div className="p-3 sm:p-5">
+              <div className="p-4 sm:p-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-[#DCE2E8]">
-                  <h1 className="text-base sm:text-xl font-extrabold uppercase text-[#2B333A]">
+                  <h1 className="text-xl font-extrabold uppercase text-[#2B333A]">
                     WEEKLY CREW LOCATIONS
                   </h1>
                   <div className="text-xs text-[#64748B] font-medium">
@@ -248,11 +359,11 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 border border-[#CFD7DF] overflow-x-auto sheet-scroll">
-                  <table className="w-full border-collapse table-fixed min-w-[680px]">
+                <div className="mt-3 border border-[#CFD7DF] overflow-x-auto">
+                  <table className="w-full border-collapse table-fixed">
                     <thead>
                       <tr className="bg-[#343E46] text-white">
-                        <th className="w-[120px] sm:w-[160px] text-left px-3 py-2 text-[11px] font-bold uppercase border-r border-[#47535D] sticky left-0 z-10 bg-[#343E46]">
+                        <th className="w-[150px] text-left px-3 py-2 text-[11px] font-bold uppercase border-r border-[#47535D]">
                           CREW
                         </th>
                         {days.map((day) => {
@@ -284,7 +395,7 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
                     <tbody>
                       {filteredEmployees.map((emp) => (
                         <tr key={emp.id} className="border-b border-[#E2E8F0] last:border-b-0">
-                          <th className="sticky left-0 z-10 bg-white text-left px-3 py-2.5 text-xs font-bold uppercase text-[#2B333A] border-r border-[#D9E0E6]">
+                          <th className="bg-white text-left px-3 py-2.5 text-xs font-bold uppercase text-[#2B333A] border-r border-[#D9E0E6]">
                             {emp.name}
                           </th>
                           {days.map((day) => {
@@ -329,7 +440,7 @@ export const ReadOnlyCrewView: React.FC<ReadOnlyCrewViewProps> = ({
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
                   <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-[#00AEEF]" /> Tap location for Postcode &amp; contact details
+                    <MapPin className="w-3 h-3 text-[#00AEEF]" /> Tap location for Postcode, Maps &amp; contact details
                   </span>
                   {data.updatedAt && (
                     <span>Updated: {new Date(data.updatedAt).toLocaleString()}</span>

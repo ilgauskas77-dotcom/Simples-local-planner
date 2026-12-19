@@ -13,6 +13,16 @@ interface RgbColor {
   b: number;
 }
 
+let pdfPrefetched = false;
+
+export function prefetchPdfModule(): void {
+  if (pdfPrefetched) return;
+  pdfPrefetched = true;
+  void import('jspdf').catch(() => {
+    pdfPrefetched = false;
+  });
+}
+
 const CITY_PDF_FILLS: RgbColor[] = [
   { r: 240, g: 249, b: 255 }, // sky-50
   { r: 236, g: 253, b: 245 }, // emerald-50

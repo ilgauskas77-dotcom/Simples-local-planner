@@ -241,6 +241,24 @@ async function startServer() {
     }
   });
 
+  app.get('/api/schedule/:weekStart/meta', async (req, res) => {
+    try {
+      const weekStart = String(req.params.weekStart || '');
+      if (!WEEK_ISO_REGEX.test(weekStart)) {
+        res.status(400).json({ error: 'Invalid weekStart format (expected YYYY-MM-DD).' });
+        return;
+      }
+      const existing = await getStoredSchedule(weekStart);
+      res.json({
+        weekStart,
+        updatedAt: existing?.updatedAt || null,
+      });
+    } catch (err) {
+      console.error('Schedule meta error:', err);
+      res.status(500).json({ error: 'Failed to check schedule version.' });
+    }
+  });
+
   app.put('/api/schedule/:weekStart', async (req, res) => {
     try {
       const weekStart = String(req.params.weekStart || '');
